@@ -59,6 +59,8 @@ type UserView struct {
 	Clusters map[string]UserInCluster `json:"clusters"`
 	// RolesDiffer is true when the user exists in >1 cluster with different role sets.
 	RolesDiffer bool `json:"roles_differ"`
+	// Protected is set by the server from config: why this tool must not change the user.
+	Protected string `json:"protected,omitempty"`
 }
 
 type RoleInCluster struct {
@@ -77,6 +79,7 @@ type RoleView struct {
 	Clusters map[string]RoleInCluster `json:"clusters"`
 	// DefinitionDiffer is true when the role exists in >1 cluster with different definitions.
 	DefinitionDiffer bool `json:"definition_differ"`
+	Protected        bool `json:"protected,omitempty"`
 }
 
 type Overview struct {
@@ -219,6 +222,35 @@ func canonical(raw json.RawMessage) string {
 	delete(v, "transient_metadata")
 	b, _ := json.Marshal(v) // encoding/json sorts map keys
 	return string(b)
+}
+
+// ClusterKeys is the API key list of one cluster (or why it could not be read).
+type ClusterKeys struct {
+	Cluster string      `json:"cluster"`
+	Error   string      `json:"error,omitempty"`
+	Keys    []es.APIKey `json:"keys"`
+}
+
+// APIKeys fans out GET /_security/api_key; failures stay per cluster.
+func (s *Service) APIKeys(ctx context.Context) []ClusterKeys {
+	out := make([]ClusterKeys, len(s.clients))
+	var wg sync.WaitGroup
+	for i, c := range s.clients {
+		wg.Add(1)
+		go func(i int, c *es.Client) {
+			defer wg.Done()
+			keys, err := c.APIKeys(ctx)
+			out[i] = ClusterKeys{Cluster: c.Name, Keys: keys}
+			if err != nil {
+				out[i].Error = err.Error()
+			}
+			if out[i].Keys == nil {
+				out[i].Keys = []es.APIKey{}
+			}
+		}(i, c)
+	}
+	wg.Wait()
+	return out
 }
 
 // ---------- write side ----------

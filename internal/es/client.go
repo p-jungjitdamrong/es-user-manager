@@ -225,14 +225,25 @@ func (c *Client) PutUser(ctx context.Context, name string, r PutUserRequest) err
 	return c.do(ctx, http.MethodPut, "/_security/user/"+esc(name), r, nil)
 }
 
-// UserExists reports whether a native user with this name exists.
-func (c *Client) UserExists(ctx context.Context, name string) (bool, error) {
-	err := c.do(ctx, http.MethodGet, "/_security/user/"+esc(name), nil, nil)
+// GetUser returns one native user; found=false on 404.
+func (c *Client) GetUser(ctx context.Context, name string) (u User, found bool, err error) {
+	out := map[string]User{}
+	err = c.do(ctx, http.MethodGet, "/_security/user/"+esc(name), nil, &out)
 	var ae *APIError
 	if errors.As(err, &ae) && ae.Status == http.StatusNotFound {
-		return false, nil
+		return User{}, false, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return User{}, false, err
+	}
+	u, found = out[name]
+	return u, found, nil
+}
+
+// UserExists reports whether a native user with this name exists.
+func (c *Client) UserExists(ctx context.Context, name string) (bool, error) {
+	_, found, err := c.GetUser(ctx, name)
+	return found, err
 }
 
 func (c *Client) DeleteUser(ctx context.Context, name string) error {
@@ -308,4 +319,49 @@ func (c *Client) License(ctx context.Context) (string, error) {
 		return r.License.Type + " (" + r.License.Status + ")", err
 	}
 	return r.License.Type, err
+}
+
+// APIKey is one entry of GET /_security/api_key. Times are epoch millis.
+type APIKey struct {
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Username    string         `json:"username"`
+	Realm       string         `json:"realm"`
+	Creation    int64          `json:"creation"`
+	Expiration  int64          `json:"expiration,omitempty"`
+	Invalidated bool           `json:"invalidated"`
+	Metadata    map[string]any `json:"metadata,omitempty"`
+}
+
+// APIKeys lists every API key on the cluster (all owners; needs manage_api_key
+// or manage_security). Invalidated keys are included until ES removes them.
+func (c *Client) APIKeys(ctx context.Context) ([]APIKey, error) {
+	var r struct {
+		APIKeys []APIKey `json:"api_keys"`
+	}
+	err := c.do(ctx, http.MethodGet, "/_security/api_key", nil, &r)
+	return r.APIKeys, err
+}
+
+// InvalidateAPIKeys invalidates keys by id (ES >= 7.10 for the "ids" form).
+func (c *Client) InvalidateAPIKeys(ctx context.Context, ids []string) (int, error) {
+	var r struct {
+		Invalidated []string `json:"invalidated_api_keys"`
+		Previously  []string `json:"previously_invalidated_api_keys"`
+		ErrorCount  int      `json:"error_count"`
+		Errors      []struct {
+			Reason string `json:"reason"`
+		} `json:"error_details"`
+	}
+	if err := c.do(ctx, http.MethodDelete, "/_security/api_key", map[string]any{"ids": ids}, &r); err != nil {
+		return 0, err
+	}
+	if r.ErrorCount > 0 {
+		reason := ""
+		if len(r.Errors) > 0 {
+			reason = r.Errors[0].Reason
+		}
+		return len(r.Invalidated), fmt.Errorf("%d key(s) failed: %s", r.ErrorCount, reason)
+	}
+	return len(r.Invalidated) + len(r.Previously), nil
 }

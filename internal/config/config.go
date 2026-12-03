@@ -16,8 +16,37 @@ type Config struct {
 	Listen   string    `yaml:"listen"`
 	Auth     Auth      `yaml:"auth"`
 	Clusters []Cluster `yaml:"clusters"`
-	// MinPasswordLength enforced on manual passwords (Elasticsearch minimum is 6).
-	MinPasswordLength int `yaml:"min_password_length"`
+	// MinPasswordLength is the legacy setting; prefer password_policy.min_length.
+	MinPasswordLength int                  `yaml:"min_password_length"`
+	PasswordPolicyCfg PasswordPolicyConfig `yaml:"password_policy"`
+	Protection        Protection           `yaml:"protection"`
+
+	// Resolved at load time.
+	Policy PasswordPolicy `yaml:"-"`
+}
+
+// ProtectedUser reports whether a username is protected, and why.
+func (c *Config) ProtectedUser(name string) string {
+	for _, u := range c.Protection.Users {
+		if u == name {
+			return "protected in config"
+		}
+	}
+	for _, cl := range c.Clusters {
+		if cl.Username != "" && cl.Username == name {
+			return "service account of this tool (" + cl.Name + ")"
+		}
+	}
+	return ""
+}
+
+func (c *Config) ProtectedRole(name string) bool {
+	for _, r := range c.Protection.Roles {
+		if r == name {
+			return true
+		}
+	}
+	return false
 }
 
 type Auth struct {
@@ -82,8 +111,15 @@ func Load(path string) (*Config, error) {
 	if c.Listen == "" {
 		c.Listen = ":8080"
 	}
-	if c.MinPasswordLength == 0 {
-		c.MinPasswordLength = 12
+	c.Policy = c.PasswordPolicyCfg.Resolve(c.MinPasswordLength)
+	if c.Policy.MinLength < 6 {
+		return nil, fmt.Errorf("password_policy.min_length must be >= 6 (Elasticsearch minimum)")
+	}
+	if c.Protection.Users == nil {
+		c.Protection.Users = []string{"elastic"}
+	}
+	if c.Protection.Roles == nil {
+		c.Protection.Roles = []string{"superuser"}
 	}
 	if len(c.Clusters) == 0 {
 		return nil, fmt.Errorf("no clusters configured")

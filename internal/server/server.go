@@ -5,10 +5,12 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"mime"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -60,6 +62,9 @@ func New(cfg *config.Config, svc *service.Service, audit *slog.Logger) *Server {
 	s.mux.HandleFunc("POST /api/users/{username}/enable", s.admin(s.setEnabled(true)))
 	s.mux.HandleFunc("POST /api/users/{username}/disable", s.admin(s.setEnabled(false)))
 	s.mux.HandleFunc("POST /api/users/{username}/delete", s.admin(s.deleteUser))
+	s.mux.HandleFunc("GET /api/export/{kind}", s.export)
+	s.mux.HandleFunc("GET /api/apikeys", s.apiKeys)
+	s.mux.HandleFunc("POST /api/apikeys/invalidate", s.admin(s.invalidateAPIKeys))
 	s.mux.HandleFunc("PUT /api/roles/{name}", s.admin(s.putRole))
 	s.mux.HandleFunc("POST /api/roles/{name}/delete", s.admin(s.deleteRole))
 	return s
@@ -136,13 +141,25 @@ func ctxTimeout(r *http.Request) (context.Context, context.CancelFunc) {
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	p := who(r)
 	writeJSON(w, 200, map[string]any{"username": p.Name, "admin": p.Admin, "realm": p.Realm,
-		"auth_cluster": s.cfg.Auth.Cluster, "open": s.openMode(), "min_password_length": s.cfg.MinPasswordLength})
+		"auth_cluster": s.cfg.Auth.Cluster, "open": s.openMode(),
+		"min_password_length": s.cfg.Policy.MinLength, "password_policy": s.cfg.Policy,
+		"protected_roles": s.cfg.Protection.Roles})
 }
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := ctxTimeout(r)
 	defer cancel()
-	writeJSON(w, 200, s.svc.Overview(ctx))
+	writeJSON(w, 200, s.annotate(s.svc.Overview(ctx)))
+}
+
+func (s *Server) annotate(ov service.Overview) service.Overview {
+	for i := range ov.Users {
+		ov.Users[i].Protected = s.cfg.ProtectedUser(ov.Users[i].Username)
+	}
+	for i := range ov.Roles {
+		ov.Roles[i].Protected = s.cfg.ProtectedRole(ov.Roles[i].Name)
+	}
+	return ov
 }
 
 type clustersReq struct {
@@ -175,9 +192,15 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if !req.Generate && len(req.Password) < s.cfg.MinPasswordLength {
-		writeErr(w, 400, "password too short")
+	if err := s.guardUser(r, user, true); err != nil {
+		writeErr(w, 403, err.Error())
 		return
+	}
+	if !req.Generate {
+		if v := s.cfg.Policy.Check(user, req.Password); len(v) > 0 {
+			writeErr(w, 400, "password ไม่ผ่าน policy: "+strings.Join(v, ", "))
+			return
+		}
 	}
 	pwFor := map[string]string{}
 	for _, c := range req.Clusters {
@@ -185,7 +208,7 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
 		case !req.Generate:
 			pwFor[c] = req.Password
 		case req.PerCluster || len(pwFor) == 0:
-			pw, err := service.GeneratePassword(max(20, s.cfg.MinPasswordLength))
+			pw, err := s.generatePassword(user)
 			if err != nil {
 				writeErr(w, 500, err.Error())
 				return
@@ -246,9 +269,15 @@ func (s *Server) putUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "username required")
 		return
 	}
-	if req.Create && len(req.Password) < s.cfg.MinPasswordLength {
-		writeErr(w, 400, "password required for new user (min length)")
+	if err := s.guardUser(r, user, req.Create); err != nil {
+		writeErr(w, 403, err.Error())
 		return
+	}
+	if req.Create {
+		if v := s.cfg.Policy.Check(user, req.Password); len(v) > 0 {
+			writeErr(w, 400, "password ไม่ผ่าน policy: "+strings.Join(v, ", "))
+			return
+		}
 	}
 	if !req.Create && req.Password != "" {
 		writeErr(w, 400, "use reset password to change an existing user's password")
@@ -262,13 +291,21 @@ func (s *Server) putUser(w http.ResponseWriter, r *http.Request) {
 	res := s.svc.ForEach(ctx, req.Clusters, func(ctx context.Context, c *es.Client) error {
 		// PUT is an upsert: never let "create" silently overwrite an existing
 		// user's roles and password.
-		if req.Create {
-			exists, err := c.UserExists(ctx, user)
-			if err != nil {
-				return err
-			}
-			if exists {
-				return errors.New("user already exists in this cluster (edit it instead)")
+		cur, exists, err := c.GetUser(ctx, user)
+		if err != nil {
+			return err
+		}
+		if req.Create && exists {
+			return errors.New("user already exists in this cluster (edit it instead)")
+		}
+		if !req.Create && !exists {
+			return errors.New("user does not exist in this cluster")
+		}
+		// Protected roles (e.g. superuser) cannot be handed out by this tool;
+		// a user who already holds one keeps it.
+		for _, role := range req.Roles {
+			if s.cfg.ProtectedRole(role) && !slices.Contains(cur.Roles, role) {
+				return fmt.Errorf("role %q is protected: grant it directly in Elasticsearch if really needed", role)
 			}
 		}
 		md := req.Metadata[c.Name]
@@ -300,6 +337,10 @@ func (s *Server) setEnabled(enabled bool) http.HandlerFunc {
 			writeErr(w, 400, err.Error())
 			return
 		}
+		if err := s.guardUser(r, user, false); err != nil {
+			writeErr(w, 403, err.Error())
+			return
+		}
 		ctx, cancel := ctxTimeout(r)
 		defer cancel()
 		res := s.svc.ForEach(ctx, req.Clusters, func(ctx context.Context, c *es.Client) error {
@@ -323,6 +364,10 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := req.validate(); err != nil {
 		writeErr(w, 400, err.Error())
+		return
+	}
+	if err := s.guardUser(r, user, false); err != nil {
+		writeErr(w, 403, err.Error())
 		return
 	}
 	ctx, cancel := ctxTimeout(r)
@@ -354,6 +399,10 @@ func (s *Server) putRole(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "definition required")
 		return
 	}
+	if s.cfg.ProtectedRole(name) {
+		writeErr(w, 403, "role "+name+" is protected")
+		return
+	}
 	ctx, cancel := ctxTimeout(r)
 	defer cancel()
 	res := s.svc.ForEach(ctx, req.Clusters, func(ctx context.Context, c *es.Client) error {
@@ -374,6 +423,10 @@ func (s *Server) deleteRole(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	if s.cfg.ProtectedRole(name) {
+		writeErr(w, 403, "role "+name+" is protected")
+		return
+	}
 	ctx, cancel := ctxTimeout(r)
 	defer cancel()
 	res := s.svc.ForEach(ctx, req.Clusters, func(ctx context.Context, c *es.Client) error {
@@ -381,4 +434,30 @@ func (s *Server) deleteRole(w http.ResponseWriter, r *http.Request) {
 	})
 	s.logAction(r, "delete_role", name, res)
 	writeJSON(w, 200, map[string]any{"results": res})
+}
+
+// guardUser blocks changes to protected accounts and, unless allowSelf, to the
+// operator's own account (no self-lockout, no self-escalation).
+func (s *Server) guardUser(r *http.Request, user string, allowSelf bool) error {
+	if why := s.cfg.ProtectedUser(user); why != "" {
+		return fmt.Errorf("user %q is protected: %s", user, why)
+	}
+	if !allowSelf && who(r).Name == user {
+		return errors.New("you cannot change roles, disable or delete your own account")
+	}
+	return nil
+}
+
+// generatePassword returns a random password that satisfies the policy.
+func (s *Server) generatePassword(user string) (string, error) {
+	for range 20 {
+		pw, err := service.GeneratePassword(max(20, s.cfg.Policy.MinLength))
+		if err != nil {
+			return "", err
+		}
+		if len(s.cfg.Policy.Check(user, pw)) == 0 {
+			return pw, nil
+		}
+	}
+	return "", errors.New("could not generate a password that satisfies the policy")
 }

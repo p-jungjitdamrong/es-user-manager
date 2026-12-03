@@ -93,3 +93,28 @@ dialog.narrow { width: min(620px, 95vw); }
 .wz-err { color: var(--bad); font-size: 13px; min-height: 1.2em; margin-top: 8px; }
 .wz-nav { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .review .chip { background: var(--card); border: 1px solid var(--line); }
+
+/* buttons as links, bulk bar, selection */
+a.btn { font: inherit; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--fg); text-decoration: none; }
+a.btn:hover { border-color: var(--accent); }
+.bulk { display: flex; align-items: center; gap: 10px; padding: 8px 12px; margin-bottom: 10px; border: 1px solid var(--accent); border-radius: 8px; background: var(--card); position: sticky; top: 0; z-index: 2; }
+th.sel, td.sel { width: 34px; text-align: center; }
+tr.picked { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.note { padding: 8px 12px; border-radius: 8px; background: var(--chip); margin: 10px 0; font-size: 13px; }
+.note.bad { color: var(--bad); }
+.bulk-results { margin-top: 10px; display: grid; gap: 4px; font-size: 13px; }
+.bulk-results .ok, .results .ok { color: var(--ok); }
+.bulk-results .bad { color: var(--bad); }
+.mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+/* password policy checklist */
+ul.policy { list-style: none; padding: 0; margin: 6px 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 2px 12px; font-size: 12px; color: var(--muted); }
+ul.policy li.ok { color: var(--ok); }
+ul.policy li.bad { color: var(--bad); }
+/* sync / diff */
+.chip.add { background: color-mix(in srgb, var(--ok) 18%, transparent); }
+.chip.del { background: color-mix(in srgb, var(--bad) 18%, transparent); text-decoration: line-through; }
+pre.diff { max-height: 320px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font-size: 12px; margin: 8px 0 0; }
+pre.diff .add { background: color-mix(in srgb, var(--ok) 18%, transparent); }
+pre.diff .del { background: color-mix(in srgb, var(--bad) 18%, transparent); }
+.add-text { color: var(--ok); font-weight: 700; } .del-text { color: var(--bad); font-weight: 700; }
+details.box > summary { cursor: pointer; display: flex; gap: 8px; align-items: center; }

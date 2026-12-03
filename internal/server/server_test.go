@@ -23,6 +23,7 @@ type fakeES struct {
 	users     map[string]map[string]any
 	roles     map[string]map[string]any
 	passwords map[string]string
+	keys      []map[string]any
 }
 
 func newFake(users map[string][]string) *fakeES {
@@ -47,6 +48,23 @@ func (f *fakeES) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/":
 		json.NewEncoder(w).Encode(map[string]any{"cluster_name": "fake", "version": map[string]any{"number": "8.15.0"}})
+	case r.URL.Path == "/_security/api_key" && r.Method == http.MethodGet:
+		json.NewEncoder(w).Encode(map[string]any{"api_keys": f.keys})
+	case r.URL.Path == "/_security/api_key" && r.Method == http.MethodDelete:
+		var b struct {
+			IDs []string `json:"ids"`
+		}
+		json.Unmarshal(body, &b)
+		var done []string
+		for _, k := range f.keys {
+			for _, id := range b.IDs {
+				if k["id"] == id {
+					k["invalidated"] = true
+					done = append(done, id)
+				}
+			}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"invalidated_api_keys": done, "error_count": 0})
 	case r.URL.Path == "/_license":
 		w.Write([]byte(`{"license":{"status":"active","type":"basic"}}`))
 	case r.URL.Path == "/_security/_authenticate":
@@ -107,11 +125,13 @@ func setup(t *testing.T) (*httptest.Server, *fakeES, *fakeES) {
 	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(401) }))
 	t.Cleanup(func() { sa.Close(); sb.Close(); down.Close() })
 
-	cfg := &config.Config{MinPasswordLength: 12, Auth: config.Auth{
-		Cluster: "prod-dc1", AdminRoles: []string{"superuser"}, ViewerRoles: []string{"esum_viewer"},
-		SessionSecret: strings.Repeat("s", 32), SessionTTL: time.Minute,
-		Users: []config.AuthUser{{Username: "breakglass", Password: "bg-pass-123456", Role: "admin"}},
-	}}
+	cfg := &config.Config{Policy: config.PasswordPolicyConfig{}.Resolve(12),
+		Protection: config.Protection{Users: []string{"elastic"}, Roles: []string{"superuser"}},
+		Auth: config.Auth{
+			Cluster: "prod-dc1", AdminRoles: []string{"superuser"}, ViewerRoles: []string{"esum_viewer"},
+			SessionSecret: strings.Repeat("s", 32), SessionTTL: time.Minute,
+			Users: []config.AuthUser{{Username: "breakglass", Password: "bg-pass-123456", Role: "admin"}},
+		}}
 	var clients []*es.Client
 	for _, c := range []config.Cluster{
 		{Name: "prod-dc1", URL: sa.URL, Timeout: 5 * time.Second},
@@ -304,7 +324,7 @@ func TestLoginRateLimit(t *testing.T) {
 func TestCreateDoesNotOverwriteExistingUser(t *testing.T) {
 	srv, a, b := setup(t)
 	code, out := call(t, srv, "es_admin", "goodpass123", "PUT", "/api/users/svc_app",
-		`{"create":true,"clusters":["prod-dc1","prod-dc2"],"roles":["superuser"],"password":"NewPassword123!"}`)
+		`{"create":true,"clusters":["prod-dc1","prod-dc2"],"roles":["logs_reader"],"password":"Tr0ub4dor&3-Horse"}`)
 	if code != 200 {
 		t.Fatalf("code %d %v", code, out)
 	}
@@ -320,5 +340,118 @@ func TestCreateDoesNotOverwriteExistingUser(t *testing.T) {
 	}
 	if _, ok := b.users["svc_app"]; !ok {
 		t.Fatal("user not created on prod-dc2")
+	}
+}
+
+func result(t *testing.T, out map[string]any, i int) (bool, string) {
+	t.Helper()
+	r := out["results"].([]any)[i].(map[string]any)
+	e, _ := r["error"].(string)
+	return r["ok"].(bool), e
+}
+
+func TestProtection(t *testing.T) {
+	srv, a, _ := setup(t)
+	adm := func(method, path, body string) (int, map[string]any) {
+		return call(t, srv, "es_admin", "goodpass123", method, path, body)
+	}
+	// protected user: even password reset is refused
+	if code, _ := adm("POST", "/api/users/elastic/password", `{"clusters":["prod-dc1"],"generate":true}`); code != 403 {
+		t.Fatalf("protected user reset: want 403 got %d", code)
+	}
+	// self: cannot disable / delete / change own roles, but may reset own password
+	if code, _ := adm("POST", "/api/users/es_admin/disable", `{"clusters":["prod-dc1"]}`); code != 403 {
+		t.Fatalf("self disable: want 403 got %d", code)
+	}
+	if code, _ := adm("PUT", "/api/users/es_admin", `{"clusters":["prod-dc1"],"roles":[]}`); code != 403 {
+		t.Fatalf("self role change: want 403 got %d", code)
+	}
+	// granting a protected role is refused per cluster...
+	code, out := adm("PUT", "/api/users/alice", `{"clusters":["prod-dc1"],"roles":["logs_reader","superuser"]}`)
+	if ok, e := result(t, out, 0); code != 200 || ok || !strings.Contains(e, "protected") {
+		t.Fatalf("grant superuser must fail: %d %v", code, out)
+	}
+	if r := a.users["alice"]["roles"].([]string); len(r) != 1 {
+		t.Fatalf("alice changed: %v", r)
+	}
+	// ...but a user who already holds it keeps it on an unrelated edit
+	a.users["bob"] = map[string]any{"username": "bob", "roles": []string{"superuser"}, "enabled": true}
+	_, out = adm("PUT", "/api/users/bob", `{"clusters":["prod-dc1"],"roles":["superuser","logs_reader"]}`)
+	if ok, e := result(t, out, 0); !ok {
+		t.Fatalf("keeping existing protected role must be allowed: %s", e)
+	}
+	// protected role definition cannot be edited
+	if code, _ := adm("PUT", "/api/roles/superuser", `{"clusters":["prod-dc1"],"definition":{"cluster":[]}}`); code != 403 {
+		t.Fatalf("edit protected role: want 403 got %d", code)
+	}
+	// overview is annotated for the UI
+	_, ov := adm("GET", "/api/overview", "")
+	for _, u := range ov["users"].([]any) {
+		m := u.(map[string]any)
+		if m["username"] == "elastic" && m["protected"] == nil {
+			t.Fatal("elastic should be marked protected")
+		}
+	}
+}
+
+func TestPasswordPolicyOnReset(t *testing.T) {
+	srv, _, _ := setup(t)
+	for _, pw := range []string{"alllowercase-123", "NoDigitsHere!!", "Alice-is-great-1", "Welcome2024!!ab"} {
+		code, out := call(t, srv, "es_admin", "goodpass123", "POST", "/api/users/alice/password",
+			`{"clusters":["prod-dc1"],"password":"`+pw+`"}`)
+		if code != 400 {
+			t.Fatalf("%q should be rejected, got %d %v", pw, code, out)
+		}
+	}
+	if code, out := call(t, srv, "es_admin", "goodpass123", "POST", "/api/users/alice/password",
+		`{"clusters":["prod-dc1"],"password":"Gx7#kLm2-Qp9zR"}`); code != 200 {
+		t.Fatalf("strong password rejected: %v", out)
+	}
+}
+
+func TestExportCSV(t *testing.T) {
+	srv, a, _ := setup(t)
+	a.users["=cmd|calc"] = map[string]any{"username": "=cmd|calc", "roles": []string{}, "enabled": true}
+	c, _ := login(t, srv, "es_audit", "goodpass123") // viewers (auditors) may export
+	req, _ := http.NewRequest("GET", srv.URL+"/api/export/users.csv", nil)
+	req.AddCookie(c)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	text := string(body)
+	if resp.StatusCode != 200 || !strings.HasPrefix(text, "\ufeffgenerated_at,generated_by,") {
+		t.Fatalf("bad export: %d %.200s", resp.StatusCode, text)
+	}
+	if resp.Header.Get("X-Esum-Incomplete") != "true" || !strings.Contains(text, "uat,ERROR:") {
+		t.Fatal("down cluster must be reported in the export")
+	}
+	if !strings.Contains(text, ",'=cmd|calc,") {
+		t.Fatal("formula injection not neutralised")
+	}
+	if !strings.Contains(text, ",es_audit,prod-dc2,ok,alice,true,kibana_admin;logs_reader,") {
+		t.Fatalf("missing alice row:\n%s", text)
+	}
+}
+
+func TestAPIKeys(t *testing.T) {
+	srv, a, _ := setup(t)
+	a.keys = []map[string]any{
+		{"id": "k1", "name": "logstash", "username": "svc_app", "realm": "native", "creation": 1, "invalidated": false},
+		{"id": "k2", "name": "root-key", "username": "elastic", "realm": "reserved", "creation": 1, "invalidated": false},
+	}
+	_, out := call(t, srv, "es_audit", "goodpass123", "GET", "/api/apikeys", "")
+	cl := out["clusters"].([]any)[0].(map[string]any)
+	if len(cl["keys"].([]any)) != 2 || cl["protected_ids"].([]any)[0] != "k2" {
+		t.Fatalf("unexpected keys view: %v", cl)
+	}
+	_, out = call(t, srv, "es_admin", "goodpass123", "POST", "/api/apikeys/invalidate", `{"cluster":"prod-dc1","ids":["k2"]}`)
+	if ok, _ := result(t, out, 0); ok {
+		t.Fatal("key of protected user must not be invalidated")
+	}
+	_, out = call(t, srv, "es_admin", "goodpass123", "POST", "/api/apikeys/invalidate", `{"cluster":"prod-dc1","ids":["k1"]}`)
+	if ok, e := result(t, out, 0); !ok || a.keys[0]["invalidated"] != true {
+		t.Fatalf("invalidate failed: %s", e)
 	}
 }

@@ -1,6 +1,23 @@
 # ES User Manager config — secrets ใส่ผ่าน ${ENV_VAR} เท่านั้น ห้าม hardcode
 listen: ":8080"
-min_password_length: 12
+
+# Password policy — ใช้ทั้งตอน reset และสร้าง user (ฝั่ง server บังคับ, UI แสดง checklist ขณะพิมพ์)
+password_policy:
+  min_length: 12
+  require_upper: true
+  require_lower: true
+  require_digit: true
+  require_symbol: true
+  disallow_username: true      # ห้ามมี username อยู่ใน password
+  # banned_words: [password, welcome, qwerty, ...]   # default มีชุดคำพื้นฐานให้แล้ว; ใส่ [] เพื่อปิด
+
+# สิ่งที่เครื่องมือนี้ห้ามแตะ (กันล็อกตัวเอง / กันยกสิทธิ์)
+#   users: แก้ไม่ได้ทุกอย่าง รวม reset password — service account ของแต่ละ cluster ถูกเพิ่มให้อัตโนมัติ
+#   roles: มอบให้ user ใหม่ไม่ได้ และแก้/ลบ role ไม่ได้ (คนที่ถืออยู่แล้วยังถือต่อได้)
+# นอกจากนี้ คนที่ login อยู่จะแก้ roles / disable / ลบ "ตัวเอง" ไม่ได้เสมอ
+protection:
+  users: [elastic]
+  roles: [superuser]
 
 # การ login เข้าเว็บ: ใช้ Elasticsearch user ของ cluster ที่กำหนด (auth.cluster)
 # ระบบเรียก GET /_security/_authenticate ด้วย username/password ที่กรอก

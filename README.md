@@ -7,6 +7,8 @@
 
 ![roles](docs/roles.png)
 
+![api keys](docs/apikeys.png)
+
 ![reset password](docs/user-dialog.png)
 
 ## ทำอะไรได้บ้าง
@@ -18,6 +20,13 @@
 | Reset password | เลือกหลาย cluster ได้ในครั้งเดียว, generate (crypto random 20 ตัว) หรือกำหนดเอง, ใช้ password เดียวกันทุก cluster หรือแยกต่อ cluster — password แสดงครั้งเดียว ไม่ถูกเก็บ/ไม่ถูก log |
 | User CRUD | create, แก้ roles, enable/disable, delete (ต้องพิมพ์ชื่อยืนยัน), copy user ไป cluster ที่ยังไม่มี |
 | Role CRUD | ดู cluster/index privileges + user ที่ถือ role, แก้ JSON, **copy role ไป cluster อื่น**, delete |
+| Offboarding / bulk | ติ๊กเลือกหลาย user ในตาราง → Disable / Enable / Delete **ทุก cluster ที่ user นั้นมีอยู่** ในครั้งเดียว; ในหน้า user มีปุ่ม "Disable ทุก cluster" |
+| Sync roles | user ที่ `roles differ` → เลือก cluster ต้นแบบ, ดู preview `+ เพิ่ม / − ลบ` ต่อ cluster แล้วกด sync |
+| Role diff | เทียบ definition ของ role เดียวกันระหว่าง 2 cluster แบบ line diff (ไม่สน key order / transient_metadata) |
+| API Keys | ดู API key ทุก cluster: owner, วันสร้าง/หมดอายุ, status, badge **ไม่มีวันหมดอายุ / ใกล้หมดอายุ (14 วัน)**; invalidate หลาย key พร้อมกัน (key ที่ tool ใช้เอง และ key ของ protected user ถูกกันไว้) |
+| Password policy | ความยาว, ตัวพิมพ์ใหญ่/เล็ก, ตัวเลข, อักขระพิเศษ, ห้ามมี username, ห้ามคำเดาง่าย — บังคับที่ server, UI แสดง checklist ขณะพิมพ์ |
+| Export CSV (Access Review) | `users.csv`, `roles.csv`, `apikeys.csv` ทุกแถวมี `generated_at` + `generated_by`; cluster ที่อ่านไม่ได้จะมีแถว `ERROR` (ไม่เงียบ), กัน CSV formula injection, มี BOM ให้ Excel อ่านภาษาไทยได้; viewer (auditor) export ได้ |
+| Protection | `protection.users` (default `elastic` + service account ทุก cluster) แก้ไม่ได้ทุกกรณี; `protection.roles` (default `superuser`) มอบให้ใครใหม่ไม่ได้; ห้ามแก้ roles / disable / ลบบัญชีที่ตัวเอง login อยู่ |
 | Reserved protection | `elastic`, `kibana_system`, role `superuser` ฯลฯ ทำได้แค่ reset password / ดู |
 | Partial failure | cluster ไหนล่มก็แสดง error แค่ cluster นั้น ที่เหลือทำงานต่อ; ทุก action รายงานผลแยกต่อ cluster |
 | Login ด้วย Elasticsearch user | กรอก user/password ของ ES → ตรวจกับ `auth.cluster` ผ่าน `_security/_authenticate` → ผ่านเฉพาะคนที่มี `admin_roles` (default `superuser`) หรือ `viewer_roles` |
@@ -95,6 +104,9 @@ image เป็น distroless nonroot, readOnlyRootFilesystem, ~10 MB
 | POST | `/api/users/{u}/enable` \| `/disable` \| `/delete` | `{"clusters":[...]}` |
 | PUT | `/api/roles/{r}` | `{"clusters":[...],"definition":{...}}` |
 | POST | `/api/roles/{r}/delete` | `{"clusters":[...]}` |
+| GET | `/api/apikeys` | — (keys ทุก cluster + `protected_ids`) |
+| POST | `/api/apikeys/invalidate` | `{"cluster":"...","ids":[...]}` |
+| GET | `/api/export/users.csv` · `roles.csv` · `apikeys.csv` | — (admin หรือ viewer) |
 
 write endpoint ทุกตัวต้องเป็น `Content-Type: application/json` (กัน CSRF แบบ form post) , ต้องมี session cookie และ role `admin`
 
@@ -149,3 +161,5 @@ make build
 
 - จัดการเฉพาะ **native realm** (users ใน `.security` index) — user จาก LDAP/AD/SAML/file realm ไม่แสดง; role mapping ยังไม่รองรับ
 - ไม่มี bulk import (CSV) และไม่มี approval workflow (maker-checker) — ถ้าต้องการ ทำเป็น phase ถัดไปได้
+- สร้าง API key แทน user อื่นยังไม่รองรับ (ต้องใช้ grant API พร้อม password ของเจ้าของ key) — ตอนนี้ดู / invalidate ได้
+- Native realm ของ ES ไม่มี password expiry — policy ของ tool นี้ตรวจได้แค่ตอนตั้ง password
