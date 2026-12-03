@@ -128,6 +128,19 @@ make test    # go vet + unit tests (ใช้ fake ES ผ่าน httptest ไ�
 make build
 ```
 
+## ใช้กับ Basic license (ฟรี / nonprod)
+
+ทุก API ที่ระบบเรียก (native users, roles, `_authenticate`, `_license`) อยู่ใน Basic license แล้ว (ES ≥ 6.8 / 7.1) ข้อควรรู้:
+
+| เรื่อง | บน Basic |
+|---|---|
+| Native users / roles / reset password | ✅ ใช้ได้ทั้งหมด |
+| ES 7.x | security **ปิดเป็น default** → ต้องตั้ง `xpack.security.enabled: true` (+ TLS transport ถ้าเป็น multi-node) ไม่งั้น card cluster จะขึ้น error พร้อม hint |
+| ES 8.x | security เปิดเป็น default |
+| Role ที่ใช้ DLS/FLS (`query`, `field_security`) | ES **ยอมให้สร้าง แต่ไม่เอามาใช้** (`transient_metadata.enabled=false`) → user ไม่ได้สิทธิ์จาก role นั้นเลย; เว็บจะขึ้น badge `disabled by license` |
+| Login ผ่าน LDAP/AD/SAML (role mapping) | ❌ ต้องใช้ paid license — บน Basic ให้ login ด้วย native user ที่เป็น `superuser` หรือมี role ใน `admin_roles` |
+| ES audit log (`xpack.security.audit`) | ❌ paid → ใช้ audit log ของ esum (stdout) แทน |
+
 ## ขอบเขต / ข้อจำกัด
 
 - จัดการเฉพาะ **native realm** (users ใน `.security` index) — user จาก LDAP/AD/SAML/file realm ไม่แสดง; role mapping ยังไม่รองรับ

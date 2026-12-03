@@ -51,8 +51,12 @@ function renderClusters() {
   $('#clusters').replaceChildren(...state.ov.clusters.map((c) => h('div', { class: 'cl' + (c.ok ? '' : ' down') },
     h('b', {}, c.name, c.read_only ? badge('read-only', 'muted') : null),
     c.ok
-      ? h('span', { class: 'muted' }, `ES ${c.version} · ${c.cluster_name} · ${c.user_count} users · ${c.role_count} roles`)
-      : h('div', { class: 'err' }, c.error))));
+      ? h('span', { class: 'muted' }, `ES ${c.version} · ${c.cluster_name} · ${c.user_count} users · ${c.role_count} roles`,
+          c.license ? badge(c.license, c.license === 'basic' ? 'muted' : 'ok') : null)
+      : h('div', { class: 'err' }, c.error,
+          /Security must be explicitly enabled/i.test(c.error || '')
+            ? h('div', {}, '→ cluster นี้ปิด security อยู่: ตั้ง xpack.security.enabled: true (+ TLS transport) ใน elasticsearch.yml แล้ว restart')
+            : null))));
 }
 
 // ---------- users table ----------
@@ -106,6 +110,7 @@ function renderRoles() {
         if (!x) return h('td', { class: 'absent' }, '—');
         const idx = (x.indices || []).flatMap((i) => i.names);
         return h('td', {}, badge(`${x.users.length} users`, 'ok'),
+          x.disabled ? badge('disabled by license' + (x.unlicensed_features ? ': ' + x.unlicensed_features.join(',') : ''), 'bad') : null,
           h('div', { class: 'muted' }, idx.slice(0, 4).join(', ') + (idx.length > 4 ? ` +${idx.length - 4}` : '')));
       })))));
 }
@@ -288,6 +293,7 @@ function openRole(name) {
   for (const c of present) {
     const x = r.clusters[c];
     body.push(h('div', { class: 'box' }, h('h3', {}, c),
+      x.disabled ? h('div', { class: 'err' }, `⚠ ES ไม่ใช้ role นี้ใน cluster นี้ เพราะ license ไม่รองรับ: ${(x.unlicensed_features || []).join(', ')} — user ที่ถือ role นี้จะไม่ได้สิทธิ์จาก role นี้เลย`) : null,
       h('div', { class: 'grid2' },
         'Cluster privs', h('div', {}, (x.cluster || []).map(chip)),
         'Indices', h('div', {}, (x.indices || []).map((i) => h('div', {}, i.names.map(chip), ' → ', h('span', { class: 'muted' }, i.privileges.join(', '))))),

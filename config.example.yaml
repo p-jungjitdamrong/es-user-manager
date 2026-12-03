@@ -7,7 +7,8 @@ min_password_length: 12
 # ผ่านเมื่อ login สำเร็จ "และ" มี role ตามที่กำหนด
 #   admin_roles  → แก้ไข/reset password ได้ (default: [superuser])
 #   viewer_roles → ดูอย่างเดียว (เหมาะกับ auditor)
-# role ที่ได้จาก role mapping (LDAP/AD group → role) นับด้วย
+# role ที่ได้จาก role mapping (LDAP/AD group → role) นับด้วย — แต่ LDAP/AD ต้องมี paid license
+# บน Basic license ใช้ native user (เช่น สร้าง user ที่มี role esum_admin ให้ทีม platform)
 auth:
   cluster: prod-dc1
   admin_roles: [superuser, esum_admin]

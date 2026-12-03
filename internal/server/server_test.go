@@ -34,6 +34,8 @@ func newFake(users map[string][]string) *fakeES {
 			f.roles[rn] = map[string]any{"cluster": []string{"monitor"}, "indices": []any{map[string]any{"names": []string{"logs-*"}, "privileges": []string{"read"}}}, "transient_metadata": map[string]any{"enabled": true}}
 		}
 	}
+	f.roles["dls_role"] = map[string]any{"indices": []any{map[string]any{"names": []string{"x"}, "privileges": []string{"read"}, "query": "{}"}},
+		"transient_metadata": map[string]any{"enabled": false, "unlicensed_features": []string{"dls"}}}
 	return f
 }
 
@@ -45,6 +47,8 @@ func (f *fakeES) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/":
 		json.NewEncoder(w).Encode(map[string]any{"cluster_name": "fake", "version": map[string]any{"number": "8.15.0"}})
+	case r.URL.Path == "/_license":
+		w.Write([]byte(`{"license":{"status":"active","type":"basic"}}`))
 	case r.URL.Path == "/_security/_authenticate":
 		u, pw, _ := r.BasicAuth()
 		roles := map[string][]string{"es_admin:goodpass123": {"superuser"}, "es_audit:goodpass123": {"esum_viewer"}, "es_dev:goodpass123": {"logs_reader"}}[u+":"+pw]
@@ -179,7 +183,13 @@ func TestOverviewMergesClusters(t *testing.T) {
 			t.Fatal("elastic should be reserved")
 		}
 	}
+	if ov.Clusters[0].License != "basic" {
+		t.Fatalf("license not reported: %+v", ov.Clusters[0])
+	}
 	for _, r := range ov.Roles {
+		if r.Name == "dls_role" && (!r.Clusters["prod-dc1"].Disabled || r.Clusters["prod-dc1"].UnlicensedFeatures[0] != "dls") {
+			t.Fatalf("dls_role should be flagged disabled by license: %+v", r.Clusters["prod-dc1"])
+		}
 		if r.Name == "logs_reader" {
 			if len(r.Clusters["prod-dc1"].Users) != 1 || r.DefinitionDiffer {
 				t.Fatalf("logs_reader: %+v", r)

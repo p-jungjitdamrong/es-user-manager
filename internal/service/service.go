@@ -40,6 +40,7 @@ type ClusterStatus struct {
 	ClusterName string `json:"cluster_name,omitempty"`
 	Version     string `json:"version,omitempty"`
 	ReadOnly    bool   `json:"read_only"`
+	License     string `json:"license,omitempty"`
 	UserCount   int    `json:"user_count"`
 	RoleCount   int    `json:"role_count"`
 }
@@ -65,6 +66,9 @@ type RoleInCluster struct {
 	Cluster    []string        `json:"cluster"`
 	Indices    []es.IndexPriv  `json:"indices"`
 	Users      []string        `json:"users"` // users holding this role in this cluster
+	// Disabled: ES ignores this role (e.g. DLS/FLS on a Basic license).
+	Disabled           bool     `json:"disabled,omitempty"`
+	UnlicensedFeatures []string `json:"unlicensed_features,omitempty"`
 }
 
 type RoleView struct {
@@ -105,7 +109,9 @@ func fetch(ctx context.Context, c *es.Client) snapshot {
 	sn := snapshot{status: ClusterStatus{Name: c.Name, ReadOnly: c.ReadOnly}}
 	var errUsers, errRoles, errInfo error
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(4)
+	// license is informational: a failure (e.g. missing monitor privilege) is not fatal
+	go func() { defer wg.Done(); sn.status.License, _ = c.License(ctx) }()
 	go func() { defer wg.Done(); sn.status.ClusterName, sn.status.Version, errInfo = c.Info(ctx) }()
 	go func() { defer wg.Done(); sn.users, errUsers = c.Users(ctx) }()
 	go func() { defer wg.Done(); sn.roles, errRoles = c.Roles(ctx) }()
@@ -156,7 +162,9 @@ func merge(snaps []snapshot) Overview {
 			rv.Reserved = rv.Reserved || r.Reserved()
 			u := roleUsers[name]
 			sort.Strings(u)
-			rv.Clusters[cl] = RoleInCluster{Definition: r.Raw, Cluster: r.Cluster, Indices: r.Indices, Users: u}
+			tm := r.TransientMetadata
+			rv.Clusters[cl] = RoleInCluster{Definition: r.Raw, Cluster: r.Cluster, Indices: r.Indices, Users: u,
+				Disabled: tm.Enabled != nil && !*tm.Enabled, UnlicensedFeatures: tm.UnlicensedFeatures}
 		}
 	}
 

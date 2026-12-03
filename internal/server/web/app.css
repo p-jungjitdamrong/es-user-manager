@@ -66,3 +66,4 @@ body:not(.is-admin) .admin-only { display: none; }
 .login-card label { display: grid; gap: 4px; font-size: 13px; }
 .login-card .err { color: var(--bad); font-size: 13px; min-height: 1em; }
 [hidden] { display: none !important; }
+.box .err { color: var(--bad); font-size: 13px; margin-bottom: 6px; }

@@ -38,6 +38,12 @@ type Role struct {
 	Indices  []IndexPriv     `json:"indices"`
 	RunAs    []string        `json:"run_as"`
 	Metadata map[string]any  `json:"metadata"`
+	// TransientMetadata.Enabled=false means ES ignores this role at runtime,
+	// e.g. it uses DLS/FLS on a Basic license.
+	TransientMetadata struct {
+		Enabled            *bool    `json:"enabled"`
+		UnlicensedFeatures []string `json:"unlicensed_features"`
+	} `json:"transient_metadata"`
 }
 
 type IndexPriv struct {
@@ -276,4 +282,19 @@ func (c *Client) Authenticate(ctx context.Context, username, password string) (A
 	var info AuthInfo
 	err := c.doAs(ctx, req.Header.Get("Authorization"), http.MethodGet, "/_security/_authenticate", nil, &info)
 	return info, err
+}
+
+// License returns the license type (basic, trial, gold, platinum, enterprise).
+func (c *Client) License(ctx context.Context) (string, error) {
+	var r struct {
+		License struct {
+			Type   string `json:"type"`
+			Status string `json:"status"`
+		} `json:"license"`
+	}
+	err := c.do(ctx, http.MethodGet, "/_license", nil, &r)
+	if r.License.Status != "" && r.License.Status != "active" {
+		return r.License.Type + " (" + r.License.Status + ")", err
+	}
+	return r.License.Type, err
 }
