@@ -5,6 +5,10 @@
 
 ![users](docs/users.png)
 
+![roles](docs/roles.png)
+
+![reset password](docs/user-dialog.png)
+
 ## ทำอะไรได้บ้าง
 
 | ฟีเจอร์ | รายละเอียด |

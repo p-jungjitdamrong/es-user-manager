@@ -183,6 +183,11 @@ func TestOverviewMergesClusters(t *testing.T) {
 			t.Fatal("elastic should be reserved")
 		}
 	}
+	// JSON arrays must never be null (the UI calls .length on them)
+	raw, _ := json.Marshal(out)
+	if strings.Contains(string(raw), `"users":null`) || strings.Contains(string(raw), `"roles":null`) {
+		t.Fatal("overview contains null arrays")
+	}
 	if ov.Clusters[0].License != "basic" {
 		t.Fatalf("license not reported: %+v", ov.Clusters[0])
 	}

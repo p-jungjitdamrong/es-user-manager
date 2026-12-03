@@ -146,7 +146,7 @@ func merge(snaps []snapshot) Overview {
 				users[name] = uv
 			}
 			uv.Reserved = uv.Reserved || u.Reserved()
-			r := append([]string(nil), u.Roles...)
+			r := append([]string{}, u.Roles...) // never nil: UI expects a JSON array
 			sort.Strings(r)
 			uv.Clusters[cl] = UserInCluster{Roles: r, FullName: u.FullName, Email: u.Email, Enabled: u.Enabled, Metadata: u.Metadata}
 			for _, rn := range r {
@@ -160,7 +160,7 @@ func merge(snaps []snapshot) Overview {
 				roles[name] = rv
 			}
 			rv.Reserved = rv.Reserved || r.Reserved()
-			u := roleUsers[name]
+			u := append([]string{}, roleUsers[name]...)
 			sort.Strings(u)
 			tm := r.TransientMetadata
 			rv.Clusters[cl] = RoleInCluster{Definition: r.Raw, Cluster: r.Cluster, Indices: r.Indices, Users: u,
