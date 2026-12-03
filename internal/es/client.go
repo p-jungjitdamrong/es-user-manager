@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -222,6 +223,16 @@ type PutUserRequest struct {
 
 func (c *Client) PutUser(ctx context.Context, name string, r PutUserRequest) error {
 	return c.do(ctx, http.MethodPut, "/_security/user/"+esc(name), r, nil)
+}
+
+// UserExists reports whether a native user with this name exists.
+func (c *Client) UserExists(ctx context.Context, name string) (bool, error) {
+	err := c.do(ctx, http.MethodGet, "/_security/user/"+esc(name), nil, nil)
+	var ae *APIError
+	if errors.As(err, &ae) && ae.Status == http.StatusNotFound {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (c *Client) DeleteUser(ctx context.Context, name string) error {

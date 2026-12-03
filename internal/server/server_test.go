@@ -72,6 +72,14 @@ func (f *fakeES) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.passwords[p[2]] = b["password"]
 		w.Write([]byte(`{}`))
+	case len(p) == 3 && p[1] == "user" && r.Method == http.MethodGet:
+		u, ok := f.users[p[2]]
+		if !ok {
+			w.WriteHeader(404)
+			w.Write([]byte(`{}`))
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{p[2]: u})
 	case len(p) == 3 && p[1] == "user" && r.Method == http.MethodPut:
 		var b map[string]any
 		json.Unmarshal(body, &b)
@@ -290,5 +298,27 @@ func TestLoginRateLimit(t *testing.T) {
 	}
 	if _, code := login(t, srv, "es_admin", "goodpass123"); code != 429 {
 		t.Fatalf("want 429 after %d failures, got %d", maxFails, code)
+	}
+}
+
+func TestCreateDoesNotOverwriteExistingUser(t *testing.T) {
+	srv, a, b := setup(t)
+	code, out := call(t, srv, "es_admin", "goodpass123", "PUT", "/api/users/svc_app",
+		`{"create":true,"clusters":["prod-dc1","prod-dc2"],"roles":["superuser"],"password":"NewPassword123!"}`)
+	if code != 200 {
+		t.Fatalf("code %d %v", code, out)
+	}
+	res := out["results"].([]any)
+	if res[0].(map[string]any)["ok"].(bool) {
+		t.Fatal("create must fail where user already exists (prod-dc1)")
+	}
+	if !res[1].(map[string]any)["ok"].(bool) {
+		t.Fatalf("create should succeed where user is new (prod-dc2): %v", res[1])
+	}
+	if r := a.users["svc_app"]["roles"].([]string); len(r) != 1 || r[0] != "app_writer" {
+		t.Fatalf("existing user on prod-dc1 was overwritten: %v", r)
+	}
+	if _, ok := b.users["svc_app"]; !ok {
+		t.Fatal("user not created on prod-dc2")
 	}
 }

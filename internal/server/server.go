@@ -260,6 +260,17 @@ func (s *Server) putUser(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := ctxTimeout(r)
 	defer cancel()
 	res := s.svc.ForEach(ctx, req.Clusters, func(ctx context.Context, c *es.Client) error {
+		// PUT is an upsert: never let "create" silently overwrite an existing
+		// user's roles and password.
+		if req.Create {
+			exists, err := c.UserExists(ctx, user)
+			if err != nil {
+				return err
+			}
+			if exists {
+				return errors.New("user already exists in this cluster (edit it instead)")
+			}
+		}
 		md := req.Metadata[c.Name]
 		if md != nil {
 			delete(md, "_reserved")

@@ -118,6 +118,7 @@ function renderRoles() {
 // ---------- dialog helpers ----------
 
 function openDialog(title, ...body) {
+  $('#dlg').classList.remove('narrow');
   $('#dlg-title').textContent = title;
   $('#dlg-body').replaceChildren(...body);
   if (!$('#dlg').open) $('#dlg').showModal();
@@ -260,25 +261,144 @@ function genLocal() {
   }
 }
 
+// Create-user wizard. Steps follow the data dependency:
+// user info → clusters (where it does not exist yet) → roles (from those clusters) → password + review.
 function openCreateUser() {
-  const f = { name: h('input', { autocomplete: 'off' }), full: h('input'), email: h('input', { type: 'email' }) };
-  const [inp, dl] = rolesInput([]);
-  const pick = clusterPicker(clusterNames(), () => false);
-  const pw = passwordSection(false);
-  const out = h('div');
-  openDialog('Create user',
-    h('div', { class: 'grid2' }, 'Username', f.name, 'Full name', f.full, 'Email', f.email, 'Roles', h('span', {}, inp, dl)),
-    pick.el, pw.el,
-    h('button', { type: 'button', class: 'primary', onclick: async () => {
-      const name = f.name.value.trim();
-      if (!name) return alert('ใส่ username');
-      const p = pw.value();
-      const password = p.generate ? genLocal() : p.password;
-      const data = await act(out, () => api('PUT', `/api/users/${enc(name)}`, { create: true, clusters: pick.selected(),
-        roles: parseRoles(inp.value), full_name: f.full.value, email: f.email.value, password }),
-        p.generate ? (r) => pwExtra({ ...r, password: r.ok ? password : '' }) : null);
-      if (data) load();
-    } }, 'Create'), out);
+  const st = { step: 0, name: '', full: '', email: '', clusters: [], roles: new Set(), pwMode: 'generate', password: '' };
+  const steps = ['ข้อมูล user', 'Clusters', 'Roles', 'Password & ยืนยัน'];
+  const existsIn = (n) => Object.keys((state.ov.users.find((u) => u.username === n) || {}).clusters || {});
+
+  const render = (focusSel) => {
+    const stepper = h('ol', { class: 'stepper' }, steps.map((t, i) =>
+      h('li', { class: i === st.step ? 'cur' : i < st.step ? 'done' : '' }, h('span', { class: 'num' }, i < st.step ? '✓' : i + 1), t)));
+    const err = h('div', { class: 'wz-err' });
+    const [content, validate] = [renderStep0, renderStep1, renderStep2, renderStep3][st.step](err);
+    const next = async () => {
+      const msg = validate();
+      if (msg) { err.textContent = msg; return; }
+      if (st.step < 3) { st.step++; render(); return; }
+      await submit(nav, err);
+    };
+    const nav = h('div', { class: 'wz-nav' },
+      st.step > 0 ? h('button', { type: 'button', onclick: () => { st.step--; render(); } }, '← ย้อนกลับ') : h('span'),
+      h('span', { class: 'muted' }, `ขั้นที่ ${st.step + 1} / ${steps.length}`),
+      h('button', { type: 'submit', class: 'primary' }, st.step < 3 ? 'ถัดไป →' : 'Create user'));
+    const form = h('form', { class: 'wz', onsubmit: (e) => { e.preventDefault(); next(); } }, stepper, h('div', { class: 'wz-body' }, content), err, nav);
+    openDialog('Create user', form);
+    $('#dlg').classList.add('narrow');
+    const f = form.querySelector(focusSel || 'input:not([disabled])');
+    if (f) f.focus();
+  };
+
+  function renderStep0() {
+    const name = h('input', { value: st.name, autocomplete: 'off', placeholder: 'เช่น dev.loan01', oninput: (e) => { st.name = e.target.value.trim(); hint(); } });
+    const full = h('input', { value: st.full, oninput: (e) => { st.full = e.target.value; } });
+    const email = h('input', { type: 'email', value: st.email, oninput: (e) => { st.email = e.target.value; } });
+    const info = h('div', { class: 'muted' });
+    const hint = () => {
+      const ex = existsIn(st.name);
+      info.replaceChildren(ex.length ? h('span', { class: 'warn-text' }, `มี user นี้อยู่แล้วใน ${ex.join(', ')} — cluster เหล่านั้นจะเลือกไม่ได้ในขั้นถัดไป (แก้ไขผ่านหน้า user แทน)`) : '');
+    };
+    hint();
+    return [h('div', { class: 'wz-fields' },
+      h('label', {}, 'Username *', name), info,
+      h('label', {}, 'Full name', full),
+      h('label', {}, 'Email', email)),
+    () => {
+      if (!st.name) return 'กรุณาใส่ username';
+      if (/\s/.test(st.name)) return 'username ห้ามมีช่องว่าง';
+      if (st.email && !email.checkValidity()) return 'รูปแบบ email ไม่ถูกต้อง';
+      if (existsIn(st.name).length === clusterNames().length) return 'user นี้มีอยู่แล้วในทุก cluster';
+      return '';
+    }];
+  }
+
+  function renderStep1() {
+    const ex = existsIn(st.name);
+    const reasonFor = (n) => { const c = clusterInfo(n); return ex.includes(n) ? 'มี user นี้อยู่แล้ว' : !c.ok ? 'cluster ติดต่อไม่ได้' : c.read_only ? 'read-only' : ''; };
+    st.clusters = st.clusters.filter((n) => !reasonFor(n));
+    const opts = clusterNames().map((n) => {
+      const c = clusterInfo(n);
+      const reason = reasonFor(n);
+      const cb = h('input', { type: 'checkbox', disabled: !!reason, checked: !reason && st.clusters.includes(n),
+        onchange: (e) => { st.clusters = e.target.checked ? [...st.clusters, n] : st.clusters.filter((x) => x !== n); } });
+      return h('label', { class: 'opt' + (reason ? ' off' : '') }, cb,
+        h('span', {}, h('b', {}, n), h('span', { class: 'muted' }, c.ok ? ` ES ${c.version} · ${c.license || ''}` : '')),
+        reason ? badge(reason, 'muted') : null);
+    });
+    return [h('div', {}, h('p', { class: 'muted' }, `สร้าง "${st.name}" ที่ cluster ไหนบ้าง`), h('div', { class: 'opts' }, opts)),
+      () => (st.clusters.length ? '' : 'เลือกอย่างน้อย 1 cluster')];
+  }
+
+  function renderStep2() {
+    const avail = state.ov.roles.filter((r) => st.clusters.some((c) => r.clusters[c]));
+    for (const r of [...st.roles]) if (!avail.some((a) => a.name === r)) st.roles.delete(r);
+    const search = h('input', { type: 'search', placeholder: 'ค้นหา role / index pattern' });
+    const list = h('div', { class: 'opts roles-list' });
+    const summary = h('div', { class: 'muted' });
+    const upd = () => { summary.replaceChildren('เลือกแล้ว: ', ...(st.roles.size ? [...st.roles].map(chip) : ['—'])); };
+    const draw = () => {
+      const q = search.value.trim().toLowerCase();
+      list.replaceChildren(...avail.filter((r) => !q || r.name.toLowerCase().includes(q) ||
+        Object.values(r.clusters).some((c) => (c.indices || []).some((i) => i.names.some((n) => n.toLowerCase().includes(q)))))
+        .map((r) => {
+          const missing = st.clusters.filter((c) => !r.clusters[c]);
+          const disabledIn = st.clusters.filter((c) => r.clusters[c] && r.clusters[c].disabled);
+          const src = r.clusters[st.clusters.find((c) => r.clusters[c])];
+          const idx = (src.indices || []).flatMap((i) => i.names);
+          return h('label', { class: 'opt' },
+            h('input', { type: 'checkbox', checked: st.roles.has(r.name), onchange: (e) => { e.target.checked ? st.roles.add(r.name) : st.roles.delete(r.name); upd(); } }),
+            h('span', { class: 'grow' }, h('b', {}, r.name), r.reserved ? badge('built-in', 'muted') : null,
+              h('div', { class: 'muted' }, idx.length ? idx.slice(0, 4).join(', ') + (idx.length > 4 ? ` +${idx.length - 4}` : '') : (src.cluster || []).join(', '))),
+            missing.length ? badge('ไม่มีใน ' + missing.join(', '), 'warn') : null,
+            disabledIn.length ? badge('disabled by license', 'bad') : null);
+        }));
+    };
+    search.addEventListener('input', draw);
+    draw(); upd();
+    return [h('div', {}, search, list, summary),
+      () => {
+        if (!st.roles.size) return 'เลือกอย่างน้อย 1 role (user ที่ไม่มี role จะ login ได้แต่ทำอะไรไม่ได้)';
+        return '';
+      }];
+  }
+
+  function renderStep3() {
+    const mk = (mode, label, extra) => h('label', { class: 'opt' }, h('input', { type: 'radio', name: 'wz-pw', checked: st.pwMode === mode,
+      onchange: () => { st.pwMode = mode; pw.disabled = mode !== 'manual'; if (mode === 'manual') pw.focus(); } }), label, extra || null);
+    const pw = h('input', { type: 'password', value: st.password, disabled: st.pwMode !== 'manual', autocomplete: 'new-password',
+      placeholder: `อย่างน้อย ${state.me.min_password_length} ตัว`, oninput: (e) => { st.password = e.target.value; } });
+    const warn = [];
+    for (const r of st.roles) {
+      const rv = state.ov.roles.find((x) => x.name === r);
+      const miss = st.clusters.filter((c) => !rv.clusters[c]);
+      if (miss.length) warn.push(`role ${r} ไม่มีใน ${miss.join(', ')} — user จะไม่ได้สิทธิ์จาก role นี้ใน cluster นั้น`);
+    }
+    const row = (k, v) => [h('div', { class: 'muted' }, k), h('div', {}, v)];
+    return [h('div', {},
+      h('div', { class: 'opts' }, mk('generate', 'Generate อัตโนมัติ (20 ตัว, ใช้ password เดียวกันทุก cluster)'), mk('manual', 'กำหนดเอง', pw)),
+      h('h3', {}, 'สรุปก่อนสร้าง'),
+      h('div', { class: 'review' },
+        row('Username', h('b', {}, st.name)), row('Full name', st.full || '—'), row('Email', st.email || '—'),
+        row('Clusters', st.clusters.map(chip)), row('Roles', [...st.roles].map(chip))),
+      warn.map((w) => h('div', { class: 'warn-text' }, '⚠ ' + w))),
+    () => (st.pwMode === 'manual' && st.password.length < state.me.min_password_length ? `password ต้องยาวอย่างน้อย ${state.me.min_password_length} ตัว` : '')];
+  }
+
+  async function submit(nav, err) {
+    const password = st.pwMode === 'generate' ? genLocal() : st.password;
+    nav.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    const out = h('div');
+    err.replaceWith(out);
+    const data = await act(out, () => api('PUT', `/api/users/${enc(st.name)}`, { create: true, clusters: st.clusters,
+      roles: [...st.roles], full_name: st.full, email: st.email, password }),
+      st.pwMode === 'generate' ? (r) => pwExtra({ ...r, password: r.ok ? password : '' }) : null);
+    if (!data) { nav.querySelectorAll('button').forEach((b) => { b.disabled = false; }); return; }
+    nav.replaceChildren(h('span', { class: 'muted' }, st.pwMode === 'generate' ? 'copy password ก่อนปิด — จะไม่แสดงอีก' : ''),
+      h('button', { type: 'button', class: 'primary', onclick: () => $('#dlg').close() }, 'เสร็จ'));
+  }
+
+  render();
 }
 
 // ---------- role dialog ----------
