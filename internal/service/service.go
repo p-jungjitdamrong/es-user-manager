@@ -28,6 +28,9 @@ func New(clients []*es.Client) *Service {
 	return s
 }
 
+// Client returns the client for a configured cluster.
+func (s *Service) Client(name string) *es.Client { return s.byName[name] }
+
 // ---------- read side ----------
 
 type ClusterStatus struct {

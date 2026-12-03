@@ -2,8 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -27,6 +25,8 @@ type Server struct {
 	cfg   *config.Config
 	audit *slog.Logger
 	mux   *http.ServeMux
+	sess  *sessions
+	limit *limiter
 }
 
 type ctxKey struct{}
@@ -34,15 +34,24 @@ type ctxKey struct{}
 type principal struct {
 	Name  string
 	Admin bool
+	Realm string
 }
 
 func New(cfg *config.Config, svc *service.Service, audit *slog.Logger) *Server {
-	s := &Server{svc: svc, cfg: cfg, audit: audit, mux: http.NewServeMux()}
+	s := &Server{svc: svc, cfg: cfg, audit: audit, mux: http.NewServeMux(), limit: &limiter{hits: map[string][]time.Time{}}}
+	var generated bool
+	s.sess, generated = newSessions(cfg.Auth.SessionSecret, cfg.Auth.SessionTTL)
+	if generated && !s.openMode() {
+		audit.Warn("auth.session_secret not set: using a random per-process key; sessions end on restart and multiple replicas need sticky sessions")
+	}
 
 	static, _ := fs.Sub(webFS, "web")
 	s.mux.Handle("GET /", http.FileServer(http.FS(static)))
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 
+	s.mux.HandleFunc("GET /api/auth/info", s.authInfo)
+	s.mux.HandleFunc("POST /api/auth/login", s.login)
+	s.mux.HandleFunc("POST /api/auth/logout", s.logout)
 	s.mux.HandleFunc("GET /api/me", s.me)
 	s.mux.HandleFunc("GET /api/overview", s.overview)
 
@@ -63,35 +72,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'")
 	w.Header().Set("Cache-Control", "no-store")
 
-	if r.URL.Path == "/healthz" {
-		s.mux.ServeHTTP(w, r)
-		return
-	}
 	p, ok := s.authenticate(r)
-	if !ok {
-		w.Header().Set("WWW-Authenticate", `Basic realm="es-user-manager", charset="UTF-8"`)
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	// Public: health, static UI assets, login endpoints. Everything else under /api needs a session.
+	public := !strings.HasPrefix(r.URL.Path, "/api/") ||
+		r.URL.Path == "/api/auth/info" || r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/logout"
+	if !ok && !public {
+		writeErr(w, http.StatusUnauthorized, "login required")
 		return
 	}
 	s.mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, p)))
-}
-
-func (s *Server) authenticate(r *http.Request) (principal, bool) {
-	if len(s.cfg.Auth.Users) == 0 {
-		return principal{Name: "anonymous", Admin: true}, true
-	}
-	u, pw, ok := r.BasicAuth()
-	if !ok {
-		return principal{}, false
-	}
-	hu, hp := sha256.Sum256([]byte(u)), sha256.Sum256([]byte(pw))
-	for _, au := range s.cfg.Auth.Users {
-		eu, ep := sha256.Sum256([]byte(au.Username)), sha256.Sum256([]byte(au.Password))
-		if subtle.ConstantTimeCompare(hu[:], eu[:])&subtle.ConstantTimeCompare(hp[:], ep[:]) == 1 {
-			return principal{Name: au.Username, Admin: au.Role == "admin"}, true
-		}
-	}
-	return principal{}, false
 }
 
 func who(r *http.Request) principal { p, _ := r.Context().Value(ctxKey{}).(principal); return p }
@@ -146,7 +135,8 @@ func ctxTimeout(r *http.Request) (context.Context, context.CancelFunc) {
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	p := who(r)
-	writeJSON(w, 200, map[string]any{"username": p.Name, "admin": p.Admin, "min_password_length": s.cfg.MinPasswordLength})
+	writeJSON(w, 200, map[string]any{"username": p.Name, "admin": p.Admin, "realm": p.Realm,
+		"auth_cluster": s.cfg.Auth.Cluster, "open": s.openMode(), "min_password_length": s.cfg.MinPasswordLength})
 }
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {

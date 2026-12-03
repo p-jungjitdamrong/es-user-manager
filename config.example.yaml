@@ -2,17 +2,24 @@
 listen: ":8080"
 min_password_length: 12
 
-# ผู้ใช้ที่ login เข้าเว็บนี้ (HTTP Basic Auth)
-#   admin  = ดู + แก้ไข/reset password
-#   viewer = ดูอย่างเดียว (เหมาะกับ auditor / security team)
+# การ login เข้าเว็บ: ใช้ Elasticsearch user ของ cluster ที่กำหนด (auth.cluster)
+# ระบบเรียก GET /_security/_authenticate ด้วย username/password ที่กรอก
+# ผ่านเมื่อ login สำเร็จ "และ" มี role ตามที่กำหนด
+#   admin_roles  → แก้ไข/reset password ได้ (default: [superuser])
+#   viewer_roles → ดูอย่างเดียว (เหมาะกับ auditor)
+# role ที่ได้จาก role mapping (LDAP/AD group → role) นับด้วย
 auth:
-  users:
-    - username: esadmin
-      password: "${ESUM_ADMIN_PASSWORD}"
-      role: admin
-    - username: auditor
-      password: "${ESUM_VIEWER_PASSWORD}"
-      role: viewer
+  cluster: prod-dc1
+  admin_roles: [superuser, esum_admin]
+  viewer_roles: [esum_viewer]
+  # ใช้ค่าเดียวกันทุก replica, ยาว ≥ 32 ตัว (เช่น openssl rand -hex 32)
+  session_secret: "${ESUM_SESSION_SECRET}"
+  session_ttl: 30m
+  # (optional) break-glass account ใช้ตอน auth cluster ล่ม — เก็บ password ในตู้เซฟ/PAM
+  # users:
+  #   - username: breakglass
+  #     password: "${ESUM_BREAKGLASS_PASSWORD}"
+  #     role: admin
 
 # service account ในแต่ละ cluster ต้องมี cluster privilege "manage_security"
 # (หรือ read_security ถ้า read_only: true)

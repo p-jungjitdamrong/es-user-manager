@@ -7,12 +7,25 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
+<section id="login" class="login" hidden>
+  <form id="login-form" class="login-card">
+    <h1>ES User Manager</h1>
+    <p class="muted" id="login-hint"></p>
+    <label>Username<input id="login-user" autocomplete="username" required></label>
+    <label>Password<input id="login-pass" type="password" autocomplete="current-password" required></label>
+    <button class="primary" type="submit">Login</button>
+    <div id="login-err" class="err"></div>
+  </form>
+</section>
+
+<div id="app" hidden>
 <header>
   <h1>ES User Manager</h1>
   <span class="muted" id="loaded"></span>
   <span class="spacer"></span>
   <span id="me" class="muted"></span>
   <button id="refresh">Refresh</button>
+  <button id="logout">Logout</button>
 </header>
 
 <section id="clusters" class="clusters"></section>
@@ -54,6 +67,7 @@
   <div id="dlg-body"></div>
 </dialog>
 
+</div>
 <script src="app.js"></script>
 </body>
 </html>

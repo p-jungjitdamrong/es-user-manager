@@ -16,15 +16,19 @@
 | Role CRUD | ดู cluster/index privileges + user ที่ถือ role, แก้ JSON, **copy role ไป cluster อื่น**, delete |
 | Reserved protection | `elastic`, `kibana_system`, role `superuser` ฯลฯ ทำได้แค่ reset password / ดู |
 | Partial failure | cluster ไหนล่มก็แสดง error แค่ cluster นั้น ที่เหลือทำงานต่อ; ทุก action รายงานผลแยกต่อ cluster |
-| RBAC ของตัวเว็บ | `admin` (แก้ไขได้) / `viewer` (ดูอย่างเดียว — เหมาะกับ auditor) |
+| Login ด้วย Elasticsearch user | กรอก user/password ของ ES → ตรวจกับ `auth.cluster` ผ่าน `_security/_authenticate` → ผ่านเฉพาะคนที่มี `admin_roles` (default `superuser`) หรือ `viewer_roles` |
+| RBAC ของตัวเว็บ | `admin` (แก้ไขได้) / `viewer` (ดูอย่างเดียว — เหมาะกับ auditor) map จาก role ใน ES |
 | Audit log | ทุก write action log เป็น JSON ไป stdout: actor, action, target, cluster, ok/error → ส่งเข้า Elastic/SIEM ได้เลย |
 | Per-cluster read-only | ตั้ง `read_only: true` เพื่อกันการแก้ไข cluster สำคัญจากเครื่องมือนี้ |
 
 ## Architecture
 
 ```
-          Browser (Basic Auth: admin / viewer)
-                       │
+          Browser ──login(user/pass)──┐
+                       │              ▼  GET /_security/_authenticate
+                       │        auth.cluster (เช่น prod-dc1)
+                       │        → มี role superuser / esum_admin / esum_viewer ?
+                       │  session cookie (HMAC-signed, HttpOnly, SameSite=Strict, TTL 30m)
                        ▼
         ┌──────────────────────────────┐
         │  esum  (Go, stateless)       │  replicas: N  ← scale ได้ เพราะไม่มี state
@@ -80,6 +84,7 @@ image เป็น distroless nonroot, readOnlyRootFilesystem, ~10 MB
 
 | Method | Path | Body |
 |---|---|---|
+| POST | `/api/auth/login` · `/api/auth/logout` | `{"username","password"}` |
 | GET | `/api/overview` | — (clusters, users, roles ที่ merge แล้ว) |
 | POST | `/api/users/{u}/password` | `{"clusters":[...],"generate":true,"per_cluster":false}` หรือ `{"clusters":[...],"password":"..."}` |
 | PUT | `/api/users/{u}` | `{"clusters":[...],"roles":[...],"full_name","email","enabled","create":true,"password"}` |
@@ -87,12 +92,32 @@ image เป็น distroless nonroot, readOnlyRootFilesystem, ~10 MB
 | PUT | `/api/roles/{r}` | `{"clusters":[...],"definition":{...}}` |
 | POST | `/api/roles/{r}/delete` | `{"clusters":[...]}` |
 
-write endpoint ทุกตัวต้องเป็น `Content-Type: application/json` (กัน CSRF แบบ form post) และ role `admin`
+write endpoint ทุกตัวต้องเป็น `Content-Type: application/json` (กัน CSRF แบบ form post) , ต้องมี session cookie และ role `admin`
+
+## Authentication
+
+![login](docs/login.png)
+
+```
+1. ผู้ใช้กรอก username/password ของ Elasticsearch
+2. esum เรียก GET /_security/_authenticate บน auth.cluster ด้วย credential นั้น (ไม่ใช่ service account)
+3. ES ตอบ roles (รวม role ที่มาจาก role mapping ของ LDAP/AD)
+4. มี role ใน admin_roles → admin | มีใน viewer_roles → viewer | ไม่มี → 403 ปฏิเสธ
+5. ออก session cookie ที่ sign ด้วย HMAC-SHA256 (stateless — ไม่มี session store)
+```
+
+- password ของผู้ใช้ไม่ถูกเก็บ ใช้แค่ตอน login ครั้งเดียว
+- `session_secret` ต้องเหมือนกันทุก replica (ไม่งั้น cookie ที่ออกจาก pod A จะใช้กับ pod B ไม่ได้); ถ้าไม่ตั้งระบบจะสุ่มให้ต่อ process และ warn
+- สิทธิ์ถูกตรวจตอน login — ถ้าถอด role ออกจาก user ใน ES, session เดิมยังใช้ได้จนครบ `session_ttl` (default 30 นาที)
+- ล็อกชั่วคราวหลัง login ผิด 5 ครั้ง / 5 นาที ต่อ (IP, username); ทุก login สำเร็จ/ล้มเหลวลง audit log
+- `auth.users` (optional) = break-glass account เผื่อ auth cluster ล่ม
+- ตัวอย่าง role สำหรับคนดูแล ที่ไม่อยากแจก `superuser`:
+  `PUT /_security/role/esum_admin {"cluster":[]}` แล้วใส่ `esum_admin` ใน `admin_roles` (role นี้เป็นแค่ "ป้าย" ให้เว็บ — งานจริงทำด้วย service account)
 
 ## Security notes
 
-- ตัวเว็บใช้ HTTP Basic Auth → **ต้องวางหลัง TLS** (Ingress/Gateway) เสมอ; ถ้าองค์กรมี SSO แนะนำวาง oauth2-proxy / Azure AD App Proxy ข้างหน้า
-- ถ้า `auth.users` ว่าง เว็บจะเปิดโดยไม่ต้อง login (สำหรับทดสอบ local เท่านั้น) — จะมี warning ใน log
+- **ต้องวางหลัง TLS** (Ingress/Gateway) เสมอ — cookie จะตั้ง `Secure` อัตโนมัติเมื่อเป็น HTTPS / `X-Forwarded-Proto: https`
+- ถ้าไม่ตั้งทั้ง `auth.cluster` และ `auth.users` เว็บจะเปิดโดยไม่ต้อง login (ทดสอบ local เท่านั้น) — จะมี warning ใน log
 - Generated password ส่งกลับใน response ครั้งเดียว ไม่ถูกเขียน log; audit log มีแค่ว่าใครทำอะไรกับใคร
 - `insecure_skip_verify` ใช้เฉพาะ non-prod; prod ให้ใช้ `ca_file`
 

@@ -26,6 +26,7 @@ async function api(method, path, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && !path.startsWith('/api/auth/')) { showLogin('session หมดอายุ กรุณา login ใหม่'); throw new Error('login required'); }
   if (!r.ok) throw new Error(data.error || r.statusText);
   return data;
 }
@@ -42,7 +43,7 @@ async function load() {
     state.ov = await api('GET', '/api/overview');
     $('#loaded').textContent = 'โหลดล่าสุด ' + new Date().toLocaleTimeString();
     renderClusters(); renderUsers(); renderRoles();
-  } catch (e) { alert('โหลดข้อมูลไม่สำเร็จ: ' + e.message); }
+  } catch (e) { if (e.message !== 'login required') alert('โหลดข้อมูลไม่สำเร็จ: ' + e.message); }
   finally { $('#refresh').disabled = false; }
 }
 
@@ -351,11 +352,48 @@ document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('cli
 $('#refresh').addEventListener('click', load);
 $('#u-create').addEventListener('click', openCreateUser);
 $('#r-create').addEventListener('click', openCreateRole);
-$('#dlg').addEventListener('close', () => load());
+$('#dlg').addEventListener('close', () => { if (!$('#app').hidden) load(); });
 
-(async () => {
-  state.me = await api('GET', '/api/me');
-  $('#me').textContent = `${state.me.username} (${state.me.admin ? 'admin' : 'viewer'})`;
+// ---------- login ----------
+
+async function showLogin(msg) {
+  if ($('#dlg').open) $('#dlg').close();
+  $('#app').hidden = true;
+  $('#login').hidden = false;
+  $('#login-err').textContent = msg || '';
+  try {
+    const info = await api('GET', '/api/auth/info');
+    const parts = [];
+    if (info.cluster) parts.push(`ใช้ Elasticsearch user ของ cluster "${info.cluster}" — ต้องมี role ${[...info.admin_roles, ...(info.viewer_roles || [])].join(' / ')}`);
+    if (info.local_users) parts.push('หรือ local break-glass account');
+    $('#login-hint').textContent = parts.join(' ');
+  } catch (_) { /* ignore */ }
+  $('#login-user').focus();
+}
+
+$('#login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('#login-err').textContent = '';
+  try {
+    await api('POST', '/api/auth/login', { username: $('#login-user').value, password: $('#login-pass').value });
+    $('#login-pass').value = '';
+    start();
+  } catch (err) { $('#login-err').textContent = err.message; }
+});
+
+$('#logout').addEventListener('click', async () => {
+  await api('POST', '/api/auth/logout', {}).catch(() => {});
+  state.ov = null;
+  showLogin();
+});
+
+async function start() {
+  try { state.me = await api('GET', '/api/me'); } catch (_) { return; }
+  $('#login').hidden = true;
+  $('#app').hidden = false;
+  $('#me').textContent = `${state.me.username} (${state.me.admin ? 'admin' : 'viewer'}${state.me.realm ? ' · ' + state.me.realm : ''})`;
+  $('#logout').hidden = state.me.open;
   document.body.classList.toggle('is-admin', state.me.admin);
   load();
-})();
+}
+start();

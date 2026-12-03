@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -44,6 +45,15 @@ func (f *fakeES) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/":
 		json.NewEncoder(w).Encode(map[string]any{"cluster_name": "fake", "version": map[string]any{"number": "8.15.0"}})
+	case r.URL.Path == "/_security/_authenticate":
+		u, pw, _ := r.BasicAuth()
+		roles := map[string][]string{"es_admin:goodpass123": {"superuser"}, "es_audit:goodpass123": {"esum_viewer"}, "es_dev:goodpass123": {"logs_reader"}}[u+":"+pw]
+		if roles == nil {
+			w.WriteHeader(401)
+			w.Write([]byte(`{"error":{"type":"security_exception","reason":"unable to authenticate user"}}`))
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"username": u, "roles": roles, "enabled": true, "authentication_realm": map[string]any{"name": "default_native", "type": "native"}})
 	case r.URL.Path == "/_security/user":
 		json.NewEncoder(w).Encode(f.users)
 	case r.URL.Path == "/_security/role":
@@ -85,10 +95,11 @@ func setup(t *testing.T) (*httptest.Server, *fakeES, *fakeES) {
 	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(401) }))
 	t.Cleanup(func() { sa.Close(); sb.Close(); down.Close() })
 
-	cfg := &config.Config{MinPasswordLength: 12, Auth: config.Auth{Users: []config.AuthUser{
-		{Username: "admin", Password: "admin-pass", Role: "admin"},
-		{Username: "audit", Password: "audit-pass", Role: "viewer"},
-	}}}
+	cfg := &config.Config{MinPasswordLength: 12, Auth: config.Auth{
+		Cluster: "prod-dc1", AdminRoles: []string{"superuser"}, ViewerRoles: []string{"esum_viewer"},
+		SessionSecret: strings.Repeat("s", 32), SessionTTL: time.Minute,
+		Users: []config.AuthUser{{Username: "breakglass", Password: "bg-pass-123456", Role: "admin"}},
+	}}
 	var clients []*es.Client
 	for _, c := range []config.Cluster{
 		{Name: "prod-dc1", URL: sa.URL, Timeout: 5 * time.Second},
@@ -106,10 +117,28 @@ func setup(t *testing.T) (*httptest.Server, *fakeES, *fakeES) {
 	return srv, a, b
 }
 
+func login(t *testing.T, srv *httptest.Server, user, pass string) (*http.Cookie, int) {
+	t.Helper()
+	b, _ := json.Marshal(map[string]string{"username": user, "password": pass})
+	resp, err := http.Post(srv.URL+"/api/auth/login", "application/json", strings.NewReader(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	for _, c := range resp.Cookies() {
+		if c.Name == cookieName {
+			return c, resp.StatusCode
+		}
+	}
+	return nil, resp.StatusCode
+}
+
 func call(t *testing.T, srv *httptest.Server, user, pass, method, path, body string) (int, map[string]any) {
 	t.Helper()
 	req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
-	req.SetBasicAuth(user, pass)
+	if c, _ := login(t, srv, user, pass); c != nil {
+		req.AddCookie(c)
+	}
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -125,7 +154,7 @@ func call(t *testing.T, srv *httptest.Server, user, pass, method, path, body str
 
 func TestOverviewMergesClusters(t *testing.T) {
 	srv, _, _ := setup(t)
-	code, out := call(t, srv, "audit", "audit-pass", "GET", "/api/overview", "")
+	code, out := call(t, srv, "es_audit", "goodpass123", "GET", "/api/overview", "")
 	if code != 200 {
 		t.Fatalf("code %d", code)
 	}
@@ -164,14 +193,14 @@ func TestAuth(t *testing.T) {
 	if code, _ := call(t, srv, "admin", "wrong", "GET", "/api/me", ""); code != 401 {
 		t.Fatalf("want 401 got %d", code)
 	}
-	if code, _ := call(t, srv, "audit", "audit-pass", "POST", "/api/users/alice/password", `{"clusters":["prod-dc1"],"generate":true}`); code != 403 {
+	if code, _ := call(t, srv, "es_audit", "goodpass123", "POST", "/api/users/alice/password", `{"clusters":["prod-dc1"],"generate":true}`); code != 403 {
 		t.Fatalf("viewer must be forbidden, got %d", code)
 	}
 }
 
 func TestResetPasswordSameAcrossClusters(t *testing.T) {
 	srv, a, b := setup(t)
-	code, out := call(t, srv, "admin", "admin-pass", "POST", "/api/users/alice/password",
+	code, out := call(t, srv, "es_admin", "goodpass123", "POST", "/api/users/alice/password",
 		`{"clusters":["prod-dc1","prod-dc2","uat","nope"],"generate":true}`)
 	if code != 200 {
 		t.Fatalf("code %d %v", code, out)
@@ -194,14 +223,14 @@ func TestResetPasswordSameAcrossClusters(t *testing.T) {
 
 func TestResetPasswordTooShort(t *testing.T) {
 	srv, _, _ := setup(t)
-	if code, _ := call(t, srv, "admin", "admin-pass", "POST", "/api/users/alice/password", `{"clusters":["prod-dc1"],"password":"short"}`); code != 400 {
+	if code, _ := call(t, srv, "es_admin", "goodpass123", "POST", "/api/users/alice/password", `{"clusters":["prod-dc1"],"password":"short"}`); code != 400 {
 		t.Fatalf("want 400 got %d", code)
 	}
 }
 
 func TestCopyRoleStripsTransientMetadata(t *testing.T) {
 	srv, _, b := setup(t)
-	code, out := call(t, srv, "admin", "admin-pass", "PUT", "/api/roles/app_writer",
+	code, out := call(t, srv, "es_admin", "goodpass123", "PUT", "/api/roles/app_writer",
 		`{"clusters":["prod-dc2"],"definition":{"cluster":[],"indices":[{"names":["app-*"],"privileges":["write"]}],"transient_metadata":{"enabled":true}}}`)
 	if code != 200 || !out["results"].([]any)[0].(map[string]any)["ok"].(bool) {
 		t.Fatalf("copy role failed: %d %v", code, out)
@@ -214,10 +243,37 @@ func TestCopyRoleStripsTransientMetadata(t *testing.T) {
 func TestRejectsNonJSONWrites(t *testing.T) {
 	srv, _, _ := setup(t)
 	req, _ := http.NewRequest("POST", srv.URL+"/api/users/alice/delete", strings.NewReader(`clusters=prod-dc1`))
-	req.SetBasicAuth("admin", "admin-pass")
+	c, _ := login(t, srv, "es_admin", "goodpass123")
+	req.AddCookie(c)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, _ := http.DefaultClient.Do(req)
 	if resp.StatusCode != 415 {
 		t.Fatalf("want 415 got %d", resp.StatusCode)
+	}
+}
+
+func TestTamperedCookieRejected(t *testing.T) {
+	srv, _, _ := setup(t)
+	c, _ := login(t, srv, "es_audit", "goodpass123")
+	// flip viewer -> admin in payload without re-signing
+	payload, sig, _ := strings.Cut(c.Value, ".")
+	raw, _ := base64.RawURLEncoding.DecodeString(payload)
+	forged := strings.Replace(string(raw), `"a":false`, `"a":true`, 1)
+	c.Value = base64.RawURLEncoding.EncodeToString([]byte(forged)) + "." + sig
+	req, _ := http.NewRequest("GET", srv.URL+"/api/me", nil)
+	req.AddCookie(c)
+	resp, _ := http.DefaultClient.Do(req)
+	if resp.StatusCode != 401 {
+		t.Fatalf("forged cookie must be rejected, got %d", resp.StatusCode)
+	}
+}
+
+func TestLoginRateLimit(t *testing.T) {
+	srv, _, _ := setup(t)
+	for i := 0; i < maxFails; i++ {
+		login(t, srv, "es_admin", "wrong")
+	}
+	if _, code := login(t, srv, "es_admin", "goodpass123"); code != 429 {
+		t.Fatalf("want 429 after %d failures, got %d", maxFails, code)
 	}
 }

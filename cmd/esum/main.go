@@ -37,8 +37,10 @@ func main() {
 		}
 		clients = append(clients, cl)
 	}
-	if len(cfg.Auth.Users) == 0 {
-		log.Warn("auth.users is empty: web UI is OPEN without login — do not run like this outside local testing")
+	if cfg.Auth.Cluster == "" && len(cfg.Auth.Users) == 0 {
+		log.Warn("no auth.cluster and no auth.users: web UI is OPEN without login — do not run like this outside local testing")
+	} else if cfg.Auth.Cluster != "" {
+		log.Info("login via elasticsearch", "cluster", cfg.Auth.Cluster, "admin_roles", cfg.Auth.AdminRoles, "viewer_roles", cfg.Auth.ViewerRoles)
 	}
 
 	srv := &http.Server{

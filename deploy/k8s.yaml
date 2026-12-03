@@ -4,8 +4,7 @@ metadata:
   name: es-user-manager
 type: Opaque
 stringData:          # แนะนำใช้ External Secrets / Vault / Azure Key Vault CSI แทน
-  ESUM_ADMIN_PASSWORD: change-me
-  ESUM_VIEWER_PASSWORD: change-me
+  ESUM_SESSION_SECRET: change-me-openssl-rand-hex-32
   ES_PROD_DC1_PASSWORD: change-me
   ES_PROD_DC2_API_KEY: change-me
   ES_UAT_PASSWORD: change-me

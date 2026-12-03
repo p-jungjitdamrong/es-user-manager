@@ -103,6 +103,10 @@ type APIError struct {
 func (e *APIError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.Status, e.Reason) }
 
 func (c *Client) do(ctx context.Context, method, path string, body any, out any) error {
+	return c.doAs(ctx, c.auth, method, path, body, out)
+}
+
+func (c *Client) doAs(ctx context.Context, auth, method, path string, body any, out any) error {
 	var rdr io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -115,8 +119,8 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	if err != nil {
 		return err
 	}
-	if c.auth != "" {
-		req.Header.Set("Authorization", c.auth)
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -249,4 +253,27 @@ func (c *Client) PutRole(ctx context.Context, name string, def map[string]any) e
 
 func (c *Client) DeleteRole(ctx context.Context, name string) error {
 	return c.do(ctx, http.MethodDelete, "/_security/role/"+esc(name), nil, nil)
+}
+
+// AuthInfo is the response of GET /_security/_authenticate.
+type AuthInfo struct {
+	Username string   `json:"username"`
+	Roles    []string `json:"roles"`
+	FullName string   `json:"full_name"`
+	Enabled  bool     `json:"enabled"`
+	Realm    struct {
+		Name string `json:"name"`
+		Type string `json:"type"`
+	} `json:"authentication_realm"`
+}
+
+// Authenticate verifies end-user credentials against this cluster. It uses the
+// user's own credentials, not the service account. The returned roles include
+// roles granted through role mappings (LDAP/AD/SAML groups).
+func (c *Client) Authenticate(ctx context.Context, username, password string) (AuthInfo, error) {
+	req, _ := http.NewRequest("GET", "/", nil)
+	req.SetBasicAuth(username, password)
+	var info AuthInfo
+	err := c.doAs(ctx, req.Header.Get("Authorization"), http.MethodGet, "/_security/_authenticate", nil, &info)
+	return info, err
 }

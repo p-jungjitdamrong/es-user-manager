@@ -21,8 +21,23 @@ type Config struct {
 }
 
 type Auth struct {
-	// Users allowed to log in to the web UI (HTTP Basic Auth).
-	// If empty the UI is open — only acceptable for local testing.
+	// Cluster is the name of a configured cluster whose Elasticsearch users are
+	// allowed to log in. Credentials are verified with GET /_security/_authenticate
+	// against that cluster, so any realm it trusts (native, LDAP/AD, file...) works.
+	Cluster string `yaml:"cluster"`
+	// AdminRoles: holding any of these roles on the auth cluster grants admin
+	// (read + write). Default: [superuser].
+	AdminRoles []string `yaml:"admin_roles"`
+	// ViewerRoles: holding any of these grants read-only access. Optional.
+	ViewerRoles []string `yaml:"viewer_roles"`
+	// SessionSecret signs the stateless session cookie (HMAC-SHA256). Must be
+	// the same on every replica; at least 32 characters. If empty a random one
+	// is generated per process (sessions end on restart, replicas need sticky sessions).
+	SessionSecret string        `yaml:"session_secret"`
+	SessionTTL    time.Duration `yaml:"session_ttl"`
+	// Users are optional local break-glass accounts, used when the auth
+	// cluster is unreachable. If neither cluster nor users is set the UI is
+	// open — only acceptable for local testing.
 	Users []AuthUser `yaml:"users"`
 }
 
@@ -86,6 +101,18 @@ func Load(path string) (*Config, error) {
 		if cl.Timeout == 0 {
 			cl.Timeout = 10 * time.Second
 		}
+	}
+	if c.Auth.Cluster != "" && !seen[c.Auth.Cluster] {
+		return nil, fmt.Errorf("auth.cluster %q is not in clusters", c.Auth.Cluster)
+	}
+	if len(c.Auth.AdminRoles) == 0 {
+		c.Auth.AdminRoles = []string{"superuser"}
+	}
+	if c.Auth.SessionTTL == 0 {
+		c.Auth.SessionTTL = 30 * time.Minute
+	}
+	if c.Auth.SessionSecret != "" && len(c.Auth.SessionSecret) < 32 {
+		return nil, fmt.Errorf("auth.session_secret must be at least 32 characters")
 	}
 	for _, u := range c.Auth.Users {
 		if u.Role != "admin" && u.Role != "viewer" {
