@@ -1,0 +1,361 @@
+'use strict';
+// Plain JS, no build step. All ES-sourced strings go through textContent (h()),
+// never innerHTML, so usernames/role names cannot inject markup.
+
+const state = { me: null, ov: null };
+const $ = (s) => document.querySelector(s);
+
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v == null) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k in el && k !== 'list') el[k] = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) el.append(c instanceof Node ? c : String(c));
+  return el;
+}
+const chip = (t) => h('span', { class: 'chip' }, t);
+const badge = (t, cls) => h('span', { class: 'badge ' + (cls || '') }, t);
+
+async function api(method, path, body) {
+  const r = await fetch(path, {
+    method, headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+const enc = encodeURIComponent;
+const clusterNames = () => state.ov.clusters.map((c) => c.name);
+const clusterInfo = (n) => state.ov.clusters.find((c) => c.name === n) || {};
+const writable = (n) => { const c = clusterInfo(n); return c.ok && !c.read_only; };
+
+// ---------- load ----------
+
+async function load() {
+  $('#refresh').disabled = true;
+  try {
+    state.ov = await api('GET', '/api/overview');
+    $('#loaded').textContent = 'โหลดล่าสุด ' + new Date().toLocaleTimeString();
+    renderClusters(); renderUsers(); renderRoles();
+  } catch (e) { alert('โหลดข้อมูลไม่สำเร็จ: ' + e.message); }
+  finally { $('#refresh').disabled = false; }
+}
+
+function renderClusters() {
+  $('#clusters').replaceChildren(...state.ov.clusters.map((c) => h('div', { class: 'cl' + (c.ok ? '' : ' down') },
+    h('b', {}, c.name, c.read_only ? badge('read-only', 'muted') : null),
+    c.ok
+      ? h('span', { class: 'muted' }, `ES ${c.version} · ${c.cluster_name} · ${c.user_count} users · ${c.role_count} roles`)
+      : h('div', { class: 'err' }, c.error))));
+}
+
+// ---------- users table ----------
+
+function renderUsers() {
+  const q = $('#u-search').value.trim().toLowerCase();
+  const showRes = $('#u-reserved').checked, onlyDiff = $('#u-diff').checked;
+  const cls = clusterNames();
+  const rows = state.ov.users.filter((u) => {
+    if (u.reserved && !showRes) return false;
+    if (onlyDiff && !u.roles_differ) return false;
+    if (!q) return true;
+    return u.username.toLowerCase().includes(q) || Object.values(u.clusters).some((c) =>
+      c.roles.some((r) => r.toLowerCase().includes(q)) || (c.email || '').toLowerCase().includes(q) ||
+      (c.full_name || '').toLowerCase().includes(q));
+  });
+  $('#u-table').replaceChildren(
+    h('thead', {}, h('tr', {}, h('th', {}, `Username (${rows.length})`), h('th', {}, 'Clusters'), cls.map((c) => h('th', {}, c)))),
+    h('tbody', {}, rows.map((u) => h('tr', { onclick: () => openUser(u.username) },
+      h('td', {}, h('b', {}, u.username),
+        u.reserved ? badge('reserved', 'muted') : null,
+        u.roles_differ ? badge('roles differ', 'warn') : null),
+      h('td', {}, `${Object.keys(u.clusters).length}/${cls.length}`),
+      cls.map((c) => {
+        const x = u.clusters[c];
+        if (!x) return h('td', { class: 'absent' }, '—');
+        return h('td', {}, x.enabled ? null : badge('disabled', 'bad'), x.roles.length ? x.roles.map(chip) : h('span', { class: 'muted' }, '(no roles)'));
+      })))));
+}
+
+// ---------- roles table ----------
+
+function renderRoles() {
+  const q = $('#r-search').value.trim().toLowerCase();
+  const showRes = $('#r-reserved').checked, onlyDiff = $('#r-diff').checked;
+  const cls = clusterNames();
+  const rows = state.ov.roles.filter((r) => {
+    if (r.reserved && !showRes) return false;
+    if (onlyDiff && !r.definition_differ) return false;
+    if (!q) return true;
+    return r.name.toLowerCase().includes(q) || Object.values(r.clusters).some((c) =>
+      (c.indices || []).some((i) => i.names.some((n) => n.toLowerCase().includes(q))));
+  });
+  $('#r-table').replaceChildren(
+    h('thead', {}, h('tr', {}, h('th', {}, `Role (${rows.length})`), cls.map((c) => h('th', {}, c)))),
+    h('tbody', {}, rows.map((r) => h('tr', { onclick: () => openRole(r.name) },
+      h('td', {}, h('b', {}, r.name), r.reserved ? badge('reserved', 'muted') : null,
+        r.definition_differ ? badge('definition differs', 'warn') : null),
+      cls.map((c) => {
+        const x = r.clusters[c];
+        if (!x) return h('td', { class: 'absent' }, '—');
+        const idx = (x.indices || []).flatMap((i) => i.names);
+        return h('td', {}, badge(`${x.users.length} users`, 'ok'),
+          h('div', { class: 'muted' }, idx.slice(0, 4).join(', ') + (idx.length > 4 ? ` +${idx.length - 4}` : '')));
+      })))));
+}
+
+// ---------- dialog helpers ----------
+
+function openDialog(title, ...body) {
+  $('#dlg-title').textContent = title;
+  $('#dlg-body').replaceChildren(...body);
+  if (!$('#dlg').open) $('#dlg').showModal();
+}
+
+function clusterPicker(names, checkedFn) {
+  const boxes = names.map((n) => {
+    const cb = h('input', { type: 'checkbox', value: n, checked: checkedFn ? checkedFn(n) : true, disabled: !writable(n) });
+    if (!writable(n)) cb.checked = false;
+    return { n, cb, el: h('label', { title: writable(n) ? '' : 'cluster down / read-only' }, cb, n) };
+  });
+  const el = h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Clusters:'), boxes.map((b) => b.el));
+  return { el, selected: () => boxes.filter((b) => b.cb.checked).map((b) => b.n) };
+}
+
+function resultsView(res, extra) {
+  return h('div', { class: 'results' }, res.map((r) => h('div', {},
+    r.ok ? h('span', { class: 'ok' }, '✔ ') : h('span', { class: 'bad' }, '✘ '),
+    h('b', {}, r.cluster), r.ok ? ' สำเร็จ' : ' — ' + r.error, extra ? extra(r) : null)));
+}
+
+async function act(target, fn, extra) {
+  target.replaceChildren(h('span', { class: 'muted' }, 'กำลังทำงาน...'));
+  try {
+    const data = await fn();
+    target.replaceChildren(resultsView(data.results, extra));
+    return data;
+  } catch (e) { target.replaceChildren(h('div', { class: 'results' }, h('span', { class: 'bad' }, '✘ ' + e.message))); }
+}
+
+function rolesInput(value, clusterHint) {
+  const listId = 'roles-' + Math.random().toString(36).slice(2);
+  const names = state.ov.roles.filter((r) => !clusterHint || r.clusters[clusterHint]).map((r) => r.name);
+  return [h('input', { type: 'text', value: (value || []).join(', '), list: listId, size: 28, placeholder: 'role1, role2' }),
+    h('datalist', { id: listId }, names.map((n) => h('option', { value: n })))];
+}
+const parseRoles = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
+
+let pwSeq = 0;
+function passwordSection(allowPerCluster = true) {
+  const grp = 'pwmode' + (++pwSeq);
+  const gen = h('input', { type: 'radio', name: grp, checked: true });
+  const man = h('input', { type: 'radio', name: grp });
+  const per = h('input', { type: 'checkbox' });
+  const pw = h('input', { type: 'password', placeholder: `อย่างน้อย ${state.me.min_password_length} ตัว`, autocomplete: 'new-password', size: 30 });
+  const el = h('div', {},
+    h('div', { class: 'row' }, h('label', {}, gen, 'Generate อัตโนมัติ'), allowPerCluster ? h('label', {}, per, 'password แยกต่อ cluster') : null,
+      h('label', {}, man, 'กำหนดเอง'), pw));
+  return { el, value: () => ({ generate: gen.checked, per_cluster: per.checked, password: man.checked ? pw.value : '' }) };
+}
+
+const pwExtra = (r) => r.password ? [' → ', h('span', { class: 'pw' }, r.password),
+  ' ', h('button', { type: 'button', onclick: (e) => { navigator.clipboard.writeText(r.password); e.target.textContent = 'copied'; } }, 'copy')] : null;
+
+// ---------- user dialog ----------
+
+function openUser(name) {
+  const u = state.ov.users.find((x) => x.username === name);
+  if (!u) return;
+  const admin = state.me.admin;
+  const present = Object.keys(u.clusters);
+  const absent = clusterNames().filter((c) => !u.clusters[c]);
+
+  const detail = h('table', {},
+    h('thead', {}, h('tr', {}, ['Cluster', 'Status', 'Roles', 'Full name', 'Email', admin && !u.reserved ? '' : null].filter((x) => x !== null).map((t) => h('th', {}, t)))),
+    h('tbody', {}, present.map((c) => {
+      const x = u.clusters[c];
+      const out = h('span');
+      const [inp, dl] = rolesInput(x.roles, c);
+      const canEdit = admin && !u.reserved && writable(c);
+      return h('tr', { style: 'cursor:default' },
+        h('td', {}, h('b', {}, c)),
+        h('td', {}, x.enabled ? badge('enabled', 'ok') : badge('disabled', 'bad'),
+          canEdit ? h('div', {}, h('button', { type: 'button', onclick: () => act(out, () =>
+            api('POST', `/api/users/${enc(name)}/${x.enabled ? 'disable' : 'enable'}`, { clusters: [c] })) }, x.enabled ? 'Disable' : 'Enable')) : null),
+        h('td', {}, canEdit ? [inp, dl] : x.roles.map(chip)),
+        h('td', {}, x.full_name || ''), h('td', {}, x.email || ''),
+        admin && !u.reserved ? h('td', {}, canEdit ? h('button', { type: 'button', onclick: () => act(out, () =>
+          api('PUT', `/api/users/${enc(name)}`, { clusters: [c], roles: parseRoles(inp.value), full_name: x.full_name || '', email: x.email || '', enabled: x.enabled,
+            metadata: { [c]: x.metadata || {} } })) }, 'Save roles') : null, out) : null);
+    })));
+
+  const body = [detail];
+
+  if (admin) {
+    // reset password
+    const pick = clusterPicker(present);
+    const pw = passwordSection();
+    const out = h('div');
+    body.push(h('div', { class: 'box' }, h('h3', {}, '🔑 Reset password'), pick.el, pw.el,
+      h('button', { type: 'button', class: 'primary', onclick: () => {
+        if (!confirm(`Reset password ของ ${name} บน ${pick.selected().join(', ')} ?`)) return;
+        act(out, () => api('POST', `/api/users/${enc(name)}/password`, { clusters: pick.selected(), ...pw.value() }), pwExtra);
+      } }, 'Reset password'), out,
+      h('div', { class: 'muted' }, 'password ที่ generate จะแสดงครั้งเดียว — ระบบไม่เก็บไว้ที่ไหนเลย')));
+
+    if (!u.reserved && absent.length) {
+      // add the same user to other clusters (copy roles from a source cluster)
+      const src = present[0];
+      const pick2 = clusterPicker(absent);
+      const [inp, dl] = rolesInput(u.clusters[src].roles);
+      const pw2 = passwordSection(false);
+      const out2 = h('div');
+      body.push(h('div', { class: 'box' }, h('h3', {}, '➕ เพิ่ม user นี้ไปยัง cluster อื่น'), pick2.el,
+        h('div', { class: 'row' }, 'Roles:', inp, dl, h('span', { class: 'muted' }, `(copy จาก ${src})`)), pw2.el,
+        h('button', { type: 'button', class: 'primary', onclick: async () => {
+          const p = pw2.value();
+          let password = p.password;
+          if (p.generate) { password = genLocal(); }
+          const data = await act(out2, () => api('PUT', `/api/users/${enc(name)}`, { create: true, clusters: pick2.selected(),
+            roles: parseRoles(inp.value), full_name: u.clusters[src].full_name || '', email: u.clusters[src].email || '', password }),
+            p.generate ? (r) => pwExtra({ ...r, password: r.ok ? password : '' }) : null);
+          if (data) load();
+        } }, 'Create'), out2));
+    }
+
+    if (!u.reserved) {
+      const pick3 = clusterPicker(present, () => false);
+      const out3 = h('div');
+      body.push(h('div', { class: 'box' }, h('h3', {}, '🗑 ลบ user'), pick3.el,
+        h('button', { type: 'button', class: 'danger', onclick: async () => {
+          const sel = pick3.selected();
+          if (!sel.length) return alert('เลือก cluster ก่อน');
+          if (prompt(`พิมพ์ "${name}" เพื่อยืนยันการลบจาก ${sel.join(', ')}`) !== name) return;
+          if (await act(out3, () => api('POST', `/api/users/${enc(name)}/delete`, { clusters: sel }))) load();
+        } }, 'Delete'), out3));
+    }
+  }
+  openDialog(`User: ${name}` + (u.reserved ? ' (reserved)' : ''), ...body);
+}
+
+// client-side generator used only when the browser must know the password
+// before the request (create). crypto.getRandomValues = CSPRNG.
+function genLocal() {
+  const a = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#%^*-_=+';
+  for (;;) {
+    const buf = crypto.getRandomValues(new Uint32Array(20));
+    const s = Array.from(buf, (x) => a[x % a.length]).join('');
+    if (/[A-Z]/.test(s) && /[a-z]/.test(s) && /\d/.test(s) && /[^A-Za-z0-9]/.test(s)) return s;
+  }
+}
+
+function openCreateUser() {
+  const f = { name: h('input', { autocomplete: 'off' }), full: h('input'), email: h('input', { type: 'email' }) };
+  const [inp, dl] = rolesInput([]);
+  const pick = clusterPicker(clusterNames(), () => false);
+  const pw = passwordSection(false);
+  const out = h('div');
+  openDialog('Create user',
+    h('div', { class: 'grid2' }, 'Username', f.name, 'Full name', f.full, 'Email', f.email, 'Roles', h('span', {}, inp, dl)),
+    pick.el, pw.el,
+    h('button', { type: 'button', class: 'primary', onclick: async () => {
+      const name = f.name.value.trim();
+      if (!name) return alert('ใส่ username');
+      const p = pw.value();
+      const password = p.generate ? genLocal() : p.password;
+      const data = await act(out, () => api('PUT', `/api/users/${enc(name)}`, { create: true, clusters: pick.selected(),
+        roles: parseRoles(inp.value), full_name: f.full.value, email: f.email.value, password }),
+        p.generate ? (r) => pwExtra({ ...r, password: r.ok ? password : '' }) : null);
+      if (data) load();
+    } }, 'Create'), out);
+}
+
+// ---------- role dialog ----------
+
+function openRole(name) {
+  const r = state.ov.roles.find((x) => x.name === name);
+  if (!r) return;
+  const admin = state.me.admin && !r.reserved;
+  const present = Object.keys(r.clusters);
+  const body = [];
+
+  for (const c of present) {
+    const x = r.clusters[c];
+    body.push(h('div', { class: 'box' }, h('h3', {}, c),
+      h('div', { class: 'grid2' },
+        'Cluster privs', h('div', {}, (x.cluster || []).map(chip)),
+        'Indices', h('div', {}, (x.indices || []).map((i) => h('div', {}, i.names.map(chip), ' → ', h('span', { class: 'muted' }, i.privileges.join(', '))))),
+        `Users (${x.users.length})`, h('div', {}, x.users.map(chip))),
+      h('details', {}, h('summary', { class: 'muted' }, 'JSON definition'), h('pre', {}, JSON.stringify(x.definition, null, 2)))));
+  }
+
+  if (admin) {
+    const src = present[0];
+    const def = { ...r.clusters[src].definition };
+    delete def.transient_metadata;
+    const ta = h('textarea', { rows: 14, value: JSON.stringify(def, null, 2) });
+    const pick = clusterPicker(clusterNames(), (n) => n === src);
+    const out = h('div');
+    body.push(h('div', { class: 'box' }, h('h3', {}, `✏️ แก้ไข / copy role ไป cluster อื่น (ตั้งต้นจาก ${src})`), ta, pick.el,
+      h('button', { type: 'button', class: 'primary', onclick: async () => {
+        let d; try { d = JSON.parse(ta.value); } catch (e) { return alert('JSON ไม่ถูกต้อง: ' + e.message); }
+        if (!confirm(`Apply role ${name} ไปที่ ${pick.selected().join(', ')} ?`)) return;
+        if (await act(out, () => api('PUT', `/api/roles/${enc(name)}`, { clusters: pick.selected(), definition: d }))) load();
+      } }, 'Apply'), out));
+
+    const pick2 = clusterPicker(present, () => false);
+    const out2 = h('div');
+    body.push(h('div', { class: 'box' }, h('h3', {}, '🗑 ลบ role'), pick2.el,
+      h('button', { type: 'button', class: 'danger', onclick: async () => {
+        const sel = pick2.selected();
+        if (!sel.length) return alert('เลือก cluster ก่อน');
+        if (prompt(`พิมพ์ "${name}" เพื่อยืนยันการลบจาก ${sel.join(', ')}`) !== name) return;
+        if (await act(out2, () => api('POST', `/api/roles/${enc(name)}/delete`, { clusters: sel }))) load();
+      } }, 'Delete'), out2));
+  }
+  openDialog(`Role: ${name}` + (r.reserved ? ' (reserved, read-only)' : ''), ...body);
+}
+
+function openCreateRole() {
+  const name = h('input', { autocomplete: 'off' });
+  const ta = h('textarea', { rows: 14, value: JSON.stringify({
+    cluster: ['monitor'],
+    indices: [{ names: ['app-logs-*'], privileges: ['read', 'view_index_metadata'] }],
+    applications: [{ application: 'kibana-.kibana', privileges: ['feature_discover.read'], resources: ['*'] }],
+    run_as: [], metadata: {},
+  }, null, 2) });
+  const pick = clusterPicker(clusterNames(), () => false);
+  const out = h('div');
+  openDialog('Create role', h('div', { class: 'grid2' }, 'Role name', name), h('h3', {}, 'Definition (JSON)'), ta, pick.el,
+    h('button', { type: 'button', class: 'primary', onclick: async () => {
+      if (!name.value.trim()) return alert('ใส่ชื่อ role');
+      let d; try { d = JSON.parse(ta.value); } catch (e) { return alert('JSON ไม่ถูกต้อง: ' + e.message); }
+      if (await act(out, () => api('PUT', `/api/roles/${enc(name.value.trim())}`, { clusters: pick.selected(), definition: d }))) load();
+    } }, 'Create'), out);
+}
+
+// ---------- wiring ----------
+
+document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('active', x === b));
+  $('#tab-users').hidden = b.dataset.tab !== 'users';
+  $('#tab-roles').hidden = b.dataset.tab !== 'roles';
+}));
+['#u-search', '#u-reserved', '#u-diff'].forEach((s) => $(s).addEventListener('input', renderUsers));
+['#r-search', '#r-reserved', '#r-diff'].forEach((s) => $(s).addEventListener('input', renderRoles));
+$('#refresh').addEventListener('click', load);
+$('#u-create').addEventListener('click', openCreateUser);
+$('#r-create').addEventListener('click', openCreateRole);
+$('#dlg').addEventListener('close', () => load());
+
+(async () => {
+  state.me = await api('GET', '/api/me');
+  $('#me').textContent = `${state.me.username} (${state.me.admin ? 'admin' : 'viewer'})`;
+  document.body.classList.toggle('is-admin', state.me.admin);
+  load();
+})();

@@ -1,0 +1,109 @@
+# ES User Manager
+
+เว็บเดียวสำหรับจัดการ **native (local) users และ roles** ของ Elasticsearch หลาย cluster พร้อมกัน
+เขียนด้วย Go, binary เดียว, **stateless — ไม่มี database** ทุกครั้งที่เปิดหน้าเว็บจะดึง user/role สดจาก `_security` API ของทุก cluster แล้ว merge ให้ดู
+
+![users](docs/users.png)
+
+## ทำอะไรได้บ้าง
+
+| ฟีเจอร์ | รายละเอียด |
+|---|---|
+| Cross-cluster user matrix | user 1 แถว × cluster ทุกตัวเป็นคอลัมน์ เห็นทันทีว่า user นี้เข้า cluster ไหนได้ ด้วย role อะไร, disabled หรือไม่ |
+| ตรวจความไม่สอดคล้อง | badge `roles differ` (user เดียวกันแต่ role ไม่ตรงกันข้าม cluster), `definition differs` (role ชื่อเดียวกันแต่สิทธิ์ต่างกัน) |
+| Reset password | เลือกหลาย cluster ได้ในครั้งเดียว, generate (crypto random 20 ตัว) หรือกำหนดเอง, ใช้ password เดียวกันทุก cluster หรือแยกต่อ cluster — password แสดงครั้งเดียว ไม่ถูกเก็บ/ไม่ถูก log |
+| User CRUD | create, แก้ roles, enable/disable, delete (ต้องพิมพ์ชื่อยืนยัน), copy user ไป cluster ที่ยังไม่มี |
+| Role CRUD | ดู cluster/index privileges + user ที่ถือ role, แก้ JSON, **copy role ไป cluster อื่น**, delete |
+| Reserved protection | `elastic`, `kibana_system`, role `superuser` ฯลฯ ทำได้แค่ reset password / ดู |
+| Partial failure | cluster ไหนล่มก็แสดง error แค่ cluster นั้น ที่เหลือทำงานต่อ; ทุก action รายงานผลแยกต่อ cluster |
+| RBAC ของตัวเว็บ | `admin` (แก้ไขได้) / `viewer` (ดูอย่างเดียว — เหมาะกับ auditor) |
+| Audit log | ทุก write action log เป็น JSON ไป stdout: actor, action, target, cluster, ok/error → ส่งเข้า Elastic/SIEM ได้เลย |
+| Per-cluster read-only | ตั้ง `read_only: true` เพื่อกันการแก้ไข cluster สำคัญจากเครื่องมือนี้ |
+
+## Architecture
+
+```
+          Browser (Basic Auth: admin / viewer)
+                       │
+                       ▼
+        ┌──────────────────────────────┐
+        │  esum  (Go, stateless)       │  replicas: N  ← scale ได้ เพราะไม่มี state
+        │  ├─ embedded web UI          │
+        │  ├─ service: fan-out/merge   │
+        │  └─ audit log → stdout       │
+        └──────┬──────────┬────────────┘
+   goroutine   │          │          │   (concurrent, timeout ต่อ cluster)
+               ▼          ▼          ▼
+         ES prod-dc1  ES prod-dc2   ES uat
+         GET  /_security/user | /_security/role
+         PUT  /_security/user/{u}  · POST .../_password
+         PUT  /_security/user/{u}/_enable|_disable
+         PUT|DELETE /_security/role/{r}
+```
+
+Source of truth = Elasticsearch เอง จึงไม่มีปัญหา data drift ระหว่าง DB ของเครื่องมือกับ cluster
+
+## เริ่มใช้งาน
+
+### 1. สร้าง service account ในแต่ละ cluster
+
+```bash
+curl -u elastic -X PUT "$ES/_security/role/esum_manager" -H 'Content-Type: application/json' \
+  -d @deploy/elasticsearch-role.json
+curl -u elastic -X PUT "$ES/_security/user/esum_svc" -H 'Content-Type: application/json' \
+  -d '{"password":"<strong-password>","roles":["esum_manager"]}'
+```
+
+หรือใช้ API key: `POST /_security/api_key` แล้วเอา `encoded` ไปใส่ `api_key`
+(ถ้าจะให้แค่ดู ใช้ privilege `read_security` แทน `manage_security` และตั้ง `read_only: true`)
+
+### 2. Config
+
+```bash
+cp config.example.yaml config.yaml   # แก้ cluster ของเรา
+export ESUM_ADMIN_PASSWORD=... ES_PROD_DC1_PASSWORD=...
+go run ./cmd/esum -config config.yaml   # http://localhost:8080
+```
+
+secret ทุกตัวเขียนเป็น `${ENV}` ใน YAML แล้ว inject ผ่าน env (K8s Secret / Vault / Azure Key Vault CSI)
+
+### 3. Deploy บน Kubernetes
+
+```bash
+docker build -t <registry>/es-user-manager:0.1.0 .
+kubectl apply -f deploy/k8s.yaml   # แก้ Secret/ConfigMap/image ก่อน
+```
+
+image เป็น distroless nonroot, readOnlyRootFilesystem, ~10 MB
+
+## API
+
+| Method | Path | Body |
+|---|---|---|
+| GET | `/api/overview` | — (clusters, users, roles ที่ merge แล้ว) |
+| POST | `/api/users/{u}/password` | `{"clusters":[...],"generate":true,"per_cluster":false}` หรือ `{"clusters":[...],"password":"..."}` |
+| PUT | `/api/users/{u}` | `{"clusters":[...],"roles":[...],"full_name","email","enabled","create":true,"password"}` |
+| POST | `/api/users/{u}/enable` \| `/disable` \| `/delete` | `{"clusters":[...]}` |
+| PUT | `/api/roles/{r}` | `{"clusters":[...],"definition":{...}}` |
+| POST | `/api/roles/{r}/delete` | `{"clusters":[...]}` |
+
+write endpoint ทุกตัวต้องเป็น `Content-Type: application/json` (กัน CSRF แบบ form post) และ role `admin`
+
+## Security notes
+
+- ตัวเว็บใช้ HTTP Basic Auth → **ต้องวางหลัง TLS** (Ingress/Gateway) เสมอ; ถ้าองค์กรมี SSO แนะนำวาง oauth2-proxy / Azure AD App Proxy ข้างหน้า
+- ถ้า `auth.users` ว่าง เว็บจะเปิดโดยไม่ต้อง login (สำหรับทดสอบ local เท่านั้น) — จะมี warning ใน log
+- Generated password ส่งกลับใน response ครั้งเดียว ไม่ถูกเขียน log; audit log มีแค่ว่าใครทำอะไรกับใคร
+- `insecure_skip_verify` ใช้เฉพาะ non-prod; prod ให้ใช้ `ca_file`
+
+## Development
+
+```bash
+make test    # go vet + unit tests (ใช้ fake ES ผ่าน httptest ไม่ต้องมี cluster จริง)
+make build
+```
+
+## ขอบเขต / ข้อจำกัด
+
+- จัดการเฉพาะ **native realm** (users ใน `.security` index) — user จาก LDAP/AD/SAML/file realm ไม่แสดง; role mapping ยังไม่รองรับ
+- ไม่มี bulk import (CSV) และไม่มี approval workflow (maker-checker) — ถ้าต้องการ ทำเป็น phase ถัดไปได้

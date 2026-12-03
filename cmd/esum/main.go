@@ -1,0 +1,71 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/nont/es-user-manager/internal/config"
+	"github.com/nont/es-user-manager/internal/es"
+	"github.com/nont/es-user-manager/internal/server"
+	"github.com/nont/es-user-manager/internal/service"
+)
+
+func main() {
+	cfgPath := flag.String("config", envOr("ESUM_CONFIG", "config.yaml"), "path to config file")
+	flag.Parse()
+
+	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		log.Error("load config", "err", err)
+		os.Exit(1)
+	}
+	var clients []*es.Client
+	for _, c := range cfg.Clusters {
+		cl, err := es.New(c)
+		if err != nil {
+			log.Error("init cluster", "err", err)
+			os.Exit(1)
+		}
+		clients = append(clients, cl)
+	}
+	if len(cfg.Auth.Users) == 0 {
+		log.Warn("auth.users is empty: web UI is OPEN without login — do not run like this outside local testing")
+	}
+
+	srv := &http.Server{
+		Addr:              cfg.Listen,
+		Handler:           server.New(cfg, service.New(clients), log),
+		ReadHeaderTimeout: 10 * time.Second,
+		WriteTimeout:      90 * time.Second,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		log.Info("listening", "addr", cfg.Listen, "clusters", len(clients))
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error("server", "err", err)
+			os.Exit(1)
+		}
+	}()
+	<-ctx.Done()
+	shCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(shCtx)
+}
+
+func envOr(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return d
+}

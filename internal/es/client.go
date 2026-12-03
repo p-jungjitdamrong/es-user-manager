@@ -1,0 +1,252 @@
+// Package es is a minimal client for the Elasticsearch Security API
+// (native realm users and roles). It uses only net/http so it works with any
+// ES 7.x / 8.x cluster without pulling in the official client.
+package es
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+
+	"github.com/nont/es-user-manager/internal/config"
+)
+
+type User struct {
+	Username string         `json:"username"`
+	Roles    []string       `json:"roles"`
+	FullName string         `json:"full_name"`
+	Email    string         `json:"email"`
+	Metadata map[string]any `json:"metadata"`
+	Enabled  bool           `json:"enabled"`
+}
+
+func (u User) Reserved() bool { return isReserved(u.Metadata) }
+
+// Role keeps the raw definition so nothing is lost when copying a role to
+// another cluster, plus a parsed view for the UI.
+type Role struct {
+	Raw      json.RawMessage `json:"-"`
+	Cluster  []string        `json:"cluster"`
+	Indices  []IndexPriv     `json:"indices"`
+	RunAs    []string        `json:"run_as"`
+	Metadata map[string]any  `json:"metadata"`
+}
+
+type IndexPriv struct {
+	Names      []string `json:"names"`
+	Privileges []string `json:"privileges"`
+}
+
+func (r Role) Reserved() bool { return isReserved(r.Metadata) }
+
+func isReserved(m map[string]any) bool {
+	v, _ := m["_reserved"].(bool)
+	return v
+}
+
+type Client struct {
+	Name     string
+	ReadOnly bool
+	base     string
+	auth     string
+	http     *http.Client
+}
+
+func New(c config.Cluster) (*Client, error) {
+	tlsCfg := &tls.Config{InsecureSkipVerify: c.InsecureSkipVerify} //nolint:gosec // opt-in per cluster
+	if c.CAFile != "" {
+		pem, err := os.ReadFile(c.CAFile)
+		if err != nil {
+			return nil, fmt.Errorf("cluster %s: read ca_file: %w", c.Name, err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("cluster %s: no certificates in ca_file", c.Name)
+		}
+		tlsCfg.RootCAs = pool
+	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.TLSClientConfig = tlsCfg
+
+	auth := ""
+	switch {
+	case c.APIKey != "":
+		auth = "ApiKey " + c.APIKey
+	case c.Username != "":
+		req, _ := http.NewRequest("GET", "/", nil)
+		req.SetBasicAuth(c.Username, c.Password)
+		auth = req.Header.Get("Authorization")
+	}
+	return &Client{
+		Name:     c.Name,
+		ReadOnly: c.ReadOnly,
+		base:     strings.TrimRight(c.URL, "/"),
+		auth:     auth,
+		http:     &http.Client{Transport: tr, Timeout: c.Timeout},
+	}, nil
+}
+
+// APIError carries the HTTP status and ES error reason.
+type APIError struct {
+	Status int
+	Reason string
+}
+
+func (e *APIError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.Status, e.Reason) }
+
+func (c *Client) do(ctx context.Context, method, path string, body any, out any) error {
+	var rdr io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rdr = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, rdr)
+	if err != nil {
+		return err
+	}
+	if c.auth != "" {
+		req.Header.Set("Authorization", c.auth)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode >= 300 {
+		return &APIError{Status: resp.StatusCode, Reason: errorReason(data)}
+	}
+	if out != nil {
+		return json.Unmarshal(data, out)
+	}
+	return nil
+}
+
+func errorReason(data []byte) string {
+	var e struct {
+		Error struct {
+			Type   string `json:"type"`
+			Reason string `json:"reason"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(data, &e) == nil && e.Error.Reason != "" {
+		return e.Error.Type + ": " + e.Error.Reason
+	}
+	s := strings.TrimSpace(string(data))
+	if len(s) > 300 {
+		s = s[:300] + "..."
+	}
+	return s
+}
+
+func esc(s string) string { return url.PathEscape(s) }
+
+// Info returns the cluster name and version from GET /.
+func (c *Client) Info(ctx context.Context) (clusterName, version string, err error) {
+	var r struct {
+		ClusterName string `json:"cluster_name"`
+		Version     struct {
+			Number string `json:"number"`
+		} `json:"version"`
+	}
+	err = c.do(ctx, http.MethodGet, "/", nil, &r)
+	return r.ClusterName, r.Version.Number, err
+}
+
+func (c *Client) Users(ctx context.Context) (map[string]User, error) {
+	out := map[string]User{}
+	err := c.do(ctx, http.MethodGet, "/_security/user", nil, &out)
+	for k, u := range out {
+		if u.Username == "" {
+			u.Username = k
+			out[k] = u
+		}
+	}
+	return out, err
+}
+
+func (c *Client) Roles(ctx context.Context) (map[string]Role, error) {
+	raw := map[string]json.RawMessage{}
+	if err := c.do(ctx, http.MethodGet, "/_security/role", nil, &raw); err != nil {
+		return nil, err
+	}
+	out := make(map[string]Role, len(raw))
+	for name, r := range raw {
+		var role Role
+		if err := json.Unmarshal(r, &role); err != nil {
+			return nil, fmt.Errorf("role %s: %w", name, err)
+		}
+		role.Raw = r
+		out[name] = role
+	}
+	return out, nil
+}
+
+// PutUser creates or updates a user. Password may be empty on update
+// (ES keeps the existing one).
+type PutUserRequest struct {
+	Password string         `json:"password,omitempty"`
+	Roles    []string       `json:"roles"`
+	FullName string         `json:"full_name,omitempty"`
+	Email    string         `json:"email,omitempty"`
+	Enabled  *bool          `json:"enabled,omitempty"`
+	Metadata map[string]any `json:"metadata,omitempty"`
+}
+
+func (c *Client) PutUser(ctx context.Context, name string, r PutUserRequest) error {
+	return c.do(ctx, http.MethodPut, "/_security/user/"+esc(name), r, nil)
+}
+
+func (c *Client) DeleteUser(ctx context.Context, name string) error {
+	return c.do(ctx, http.MethodDelete, "/_security/user/"+esc(name), nil, nil)
+}
+
+func (c *Client) SetEnabled(ctx context.Context, name string, enabled bool) error {
+	action := "_disable"
+	if enabled {
+		action = "_enable"
+	}
+	return c.do(ctx, http.MethodPut, "/_security/user/"+esc(name)+"/"+action, nil, nil)
+}
+
+func (c *Client) ChangePassword(ctx context.Context, name, password string) error {
+	return c.do(ctx, http.MethodPost, "/_security/user/"+esc(name)+"/_password",
+		map[string]string{"password": password}, nil)
+}
+
+// PutRole sends a role definition. Fields ES returns but rejects on PUT
+// (transient_metadata) are stripped.
+func (c *Client) PutRole(ctx context.Context, name string, def map[string]any) error {
+	clean := make(map[string]any, len(def))
+	for k, v := range def {
+		if k == "transient_metadata" {
+			continue
+		}
+		clean[k] = v
+	}
+	if md, ok := clean["metadata"].(map[string]any); ok {
+		delete(md, "_reserved")
+	}
+	return c.do(ctx, http.MethodPut, "/_security/role/"+esc(name), clean, nil)
+}
+
+func (c *Client) DeleteRole(ctx context.Context, name string) error {
+	return c.do(ctx, http.MethodDelete, "/_security/role/"+esc(name), nil, nil)
+}

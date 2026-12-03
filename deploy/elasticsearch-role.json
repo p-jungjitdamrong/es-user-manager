@@ -1,0 +1,5 @@
+{
+  "cluster": ["manage_security", "monitor"],
+  "indices": [],
+  "metadata": { "owner": "platform-team", "purpose": "es-user-manager service account" }
+}

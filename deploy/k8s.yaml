@@ -1,0 +1,59 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: es-user-manager
+type: Opaque
+stringData:          # แนะนำใช้ External Secrets / Vault / Azure Key Vault CSI แทน
+  ESUM_ADMIN_PASSWORD: change-me
+  ESUM_VIEWER_PASSWORD: change-me
+  ES_PROD_DC1_PASSWORD: change-me
+  ES_PROD_DC2_API_KEY: change-me
+  ES_UAT_PASSWORD: change-me
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: es-user-manager
+data:
+  config.yaml: |
+    # วาง config.example.yaml ที่แก้แล้วตรงนี้
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: es-user-manager
+spec:
+  replicas: 2              # stateless — scale ได้เลย
+  selector: { matchLabels: { app: es-user-manager } }
+  template:
+    metadata: { labels: { app: es-user-manager } }
+    spec:
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: app
+          image: es-user-manager:latest
+          ports: [{ containerPort: 8080 }]
+          envFrom: [{ secretRef: { name: es-user-manager } }]
+          volumeMounts:
+            - { name: config, mountPath: /etc/esum/config.yaml, subPath: config.yaml, readOnly: true }
+            - { name: certs, mountPath: /etc/esum/certs, readOnly: true }
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 } }
+          livenessProbe:  { httpGet: { path: /healthz, port: 8080 } }
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+            limits:   { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      volumes:
+        - { name: config, configMap: { name: es-user-manager } }
+        - { name: certs, secret: { secretName: es-ca } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: es-user-manager
+spec:
+  selector: { app: es-user-manager }
+  ports: [{ port: 80, targetPort: 8080 }]

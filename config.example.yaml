@@ -1,0 +1,37 @@
+# ES User Manager config — secrets ใส่ผ่าน ${ENV_VAR} เท่านั้น ห้าม hardcode
+listen: ":8080"
+min_password_length: 12
+
+# ผู้ใช้ที่ login เข้าเว็บนี้ (HTTP Basic Auth)
+#   admin  = ดู + แก้ไข/reset password
+#   viewer = ดูอย่างเดียว (เหมาะกับ auditor / security team)
+auth:
+  users:
+    - username: esadmin
+      password: "${ESUM_ADMIN_PASSWORD}"
+      role: admin
+    - username: auditor
+      password: "${ESUM_VIEWER_PASSWORD}"
+      role: viewer
+
+# service account ในแต่ละ cluster ต้องมี cluster privilege "manage_security"
+# (หรือ read_security ถ้า read_only: true)
+clusters:
+  - name: prod-dc1
+    url: https://es-prod-dc1.example.internal:9200
+    username: esum_svc
+    password: "${ES_PROD_DC1_PASSWORD}"
+    ca_file: /etc/esum/certs/prod-ca.crt
+    timeout: 10s
+
+  - name: prod-dc2
+    url: https://es-prod-dc2.example.internal:9200
+    api_key: "${ES_PROD_DC2_API_KEY}"   # base64(id:api_key)
+    ca_file: /etc/esum/certs/prod-ca.crt
+
+  - name: uat
+    url: https://es-uat.example.internal:9200
+    username: esum_svc
+    password: "${ES_UAT_PASSWORD}"
+    insecure_skip_verify: true   # ใช้เฉพาะ non-prod
+    read_only: false

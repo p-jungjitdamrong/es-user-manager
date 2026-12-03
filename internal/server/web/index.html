@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ES User Manager</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <h1>ES User Manager</h1>
+  <span class="muted" id="loaded"></span>
+  <span class="spacer"></span>
+  <span id="me" class="muted"></span>
+  <button id="refresh">Refresh</button>
+</header>
+
+<section id="clusters" class="clusters"></section>
+
+<nav class="tabs">
+  <button data-tab="users" class="active">Users</button>
+  <button data-tab="roles">Roles</button>
+</nav>
+
+<main>
+  <section id="tab-users">
+    <div class="toolbar">
+      <input id="u-search" type="search" placeholder="ค้นหา username / role / email">
+      <label><input type="checkbox" id="u-reserved"> แสดง reserved users</label>
+      <label><input type="checkbox" id="u-diff"> เฉพาะที่ role ไม่ตรงกันข้าม cluster</label>
+      <span class="spacer"></span>
+      <button id="u-create" class="primary admin-only">+ Create user</button>
+    </div>
+    <div class="table-wrap"><table id="u-table"></table></div>
+  </section>
+
+  <section id="tab-roles" hidden>
+    <div class="toolbar">
+      <input id="r-search" type="search" placeholder="ค้นหา role / index pattern">
+      <label><input type="checkbox" id="r-reserved"> แสดง reserved roles</label>
+      <label><input type="checkbox" id="r-diff"> เฉพาะที่ definition ไม่ตรงกัน</label>
+      <span class="spacer"></span>
+      <button id="r-create" class="primary admin-only">+ Create role</button>
+    </div>
+    <div class="table-wrap"><table id="r-table"></table></div>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <form method="dialog" class="dlg-head">
+    <h2 id="dlg-title"></h2>
+    <button value="close" aria-label="close">✕</button>
+  </form>
+  <div id="dlg-body"></div>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
