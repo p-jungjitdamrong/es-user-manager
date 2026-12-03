@@ -365,3 +365,5 @@ func (c *Client) InvalidateAPIKeys(ctx context.Context, ids []string) (int, erro
 	}
 	return len(r.Invalidated) + len(r.Previously), nil
 }
+
+var jsonUnmarshal = json.Unmarshal

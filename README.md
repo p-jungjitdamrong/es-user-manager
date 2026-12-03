@@ -137,6 +137,20 @@ write endpoint ทุกตัวต้องเป็น `Content-Type: applica
 - Generated password ส่งกลับใน response ครั้งเดียว ไม่ถูกเขียน log; audit log มีแค่ว่าใครทำอะไรกับใคร
 - `insecure_skip_verify` ใช้เฉพาะ non-prod; prod ให้ใช้ `ca_file`
 
+## ทดสอบกับ Elasticsearch จริง
+
+ทดสอบแล้วกับ ES **8.15.3** (HTTPS + `ca_file`) และ **7.17.24** (security เปิด / ปิด) บน Basic license:
+login (ผ่าน/ผิด password/ไม่มี role), reset password (ยืนยันด้วยการ login จริงด้วย password ใหม่และเก่า), แก้ roles (password เดิมยังใช้ได้),
+disable/enable/create/delete, กัน create ทับ, protected user/role, self-protection, copy role 8.x → 7.x, DLS บน basic,
+role ที่ถูก license ปิดหลัง trial หมด, reserved user, API keys (list / invalidate / feature ปิดบน 7.x), export CSV
+
+```bash
+# ตัวอย่างรัน ES จริงในเครื่องสำหรับทดสอบ
+docker run -d --name es-dev -p 9201:9200 -e discovery.type=single-node \
+  -e ELASTIC_PASSWORD=changeme-123 -e ES_JAVA_OPTS="-Xms512m -Xmx512m" elasticsearch:8.15.3
+docker cp es-dev:/usr/share/elasticsearch/config/certs/http_ca.crt .   # ใช้เป็น ca_file
+```
+
 ## Development
 
 ```bash
@@ -153,7 +167,8 @@ make build
 | Native users / roles / reset password | ✅ ใช้ได้ทั้งหมด |
 | ES 7.x | security **ปิดเป็น default** → ต้องตั้ง `xpack.security.enabled: true` (+ TLS transport ถ้าเป็น multi-node) ไม่งั้น card cluster จะขึ้น error พร้อม hint |
 | ES 8.x | security เปิดเป็น default |
-| Role ที่ใช้ DLS/FLS (`query`, `field_security`) | ES **ยอมให้สร้าง แต่ไม่เอามาใช้** (`transient_metadata.enabled=false`) → user ไม่ได้สิทธิ์จาก role นั้นเลย; เว็บจะขึ้น badge `disabled by license` |
+| Role ที่ใช้ DLS/FLS (`query`, `field_security`) | ES **ปฏิเสธการสร้าง** (`current license is non-compliant for [field and document level security]`). ถ้า role ถูกสร้างไว้ตอนเป็น **trial** แล้ว trial หมดกลับเป็น basic → role ยังอยู่แต่ ES **ไม่เอามาใช้** (`transient_metadata.enabled=false`) user ไม่ได้สิทธิ์จาก role นั้นเลย; เว็บขึ้น badge `disabled by license` |
+| API keys บน ES 7.x | ปิดอยู่ถ้า HTTP ไม่ได้เปิด TLS (`feature_not_enabled_exception`) → เปิด `xpack.security.http.ssl.enabled` หรือ `xpack.security.authc.api_key.enabled: true`; ES 8.x เปิดให้แล้ว |
 | Login ผ่าน LDAP/AD/SAML (role mapping) | ❌ ต้องใช้ paid license — บน Basic ให้ login ด้วย native user ที่เป็น `superuser` หรือมี role ใน `admin_roles` |
 | ES audit log (`xpack.security.audit`) | ❌ paid → ใช้ audit log ของ esum (stdout) แทน |
 

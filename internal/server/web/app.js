@@ -219,7 +219,8 @@ function renderKeys() {
   const want = $('#k-status').value, noExp = $('#k-noexp').checked;
   const admin = state.me.admin;
   $('#k-errors').replaceChildren(...clusters.filter((c) => c.error).map((c) =>
-    h('div', { class: 'note bad' }, `${c.cluster}: อ่าน API keys ไม่ได้ — ${c.error}`)));
+    h('div', { class: 'note bad' }, `${c.cluster}: อ่าน API keys ไม่ได้ — ${c.error}`,
+      /api keys are not enabled/i.test(c.error) ? h('div', {}, '→ ES 7.x ปิด API key ไว้เมื่อ HTTP ไม่ได้เปิด TLS: เปิด xpack.security.http.ssl.enabled: true (แนะนำ) หรือตั้ง xpack.security.authc.api_key.enabled: true') : null)));
   const rows = [];
   for (const c of clusters) for (const k of c.keys) {
     const st = keyStatus(k, now);
@@ -679,7 +680,7 @@ function openRole(name) {
   for (const c of present) {
     const x = r.clusters[c];
     body.push(h('div', { class: 'box' }, h('h3', {}, c),
-      x.disabled ? h('div', { class: 'err' }, `⚠ ES ไม่ใช้ role นี้ใน cluster นี้ เพราะ license ไม่รองรับ: ${(x.unlicensed_features || []).join(', ')} — user ที่ถือ role นี้จะไม่ได้สิทธิ์จาก role นี้เลย`) : null,
+      x.disabled ? h('div', { class: 'err' }, `⚠ ES ไม่ใช้ role นี้ใน cluster นี้ เพราะ license ปัจจุบันไม่รองรับ: ${(x.unlicensed_features || []).join(', ')} — user ที่ถือ role นี้จะไม่ได้สิทธิ์จาก role นี้เลย (มักเกิดเมื่อ role ถูกสร้างตอนเป็น trial/platinum แล้ว license กลับเป็น basic)`) : null,
       h('div', { class: 'grid2' },
         'Cluster privs', h('div', {}, (x.cluster || []).map(chip)),
         'Indices', h('div', {}, (x.indices || []).map((i) => h('div', {}, i.names.map(chip), ' → ', h('span', { class: 'muted' }, i.privileges.join(', '))))),
