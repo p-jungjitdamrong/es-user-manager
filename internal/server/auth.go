@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nont/es-user-manager/internal/es"
+	"github.com/p-jungjitdamrong/es-user-manager/internal/es"
 )
 
 // Sessions are stateless: the cookie carries the identity and expiry, signed

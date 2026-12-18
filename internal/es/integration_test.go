@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nont/es-user-manager/internal/config"
+	"github.com/p-jungjitdamrong/es-user-manager/internal/config"
 )
 
 func realClient(t *testing.T) *Client {

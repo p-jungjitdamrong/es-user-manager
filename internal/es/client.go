@@ -17,7 +17,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/nont/es-user-manager/internal/config"
+	"github.com/p-jungjitdamrong/es-user-manager/internal/config"
 )
 
 type User struct {

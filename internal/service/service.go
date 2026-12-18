@@ -12,7 +12,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/nont/es-user-manager/internal/es"
+	"github.com/p-jungjitdamrong/es-user-manager/internal/es"
 )
 
 type Service struct {

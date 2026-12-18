@@ -1,4 +1,4 @@
-module github.com/nont/es-user-manager
+module github.com/p-jungjitdamrong/es-user-manager
 
 go 1.24.7
 

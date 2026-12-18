@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nont/es-user-manager/internal/config"
-	"github.com/nont/es-user-manager/internal/es"
-	"github.com/nont/es-user-manager/internal/service"
+	"github.com/p-jungjitdamrong/es-user-manager/internal/config"
+	"github.com/p-jungjitdamrong/es-user-manager/internal/es"
+	"github.com/p-jungjitdamrong/es-user-manager/internal/service"
 )
 
 // fakeES emulates the subset of the Security API we use.

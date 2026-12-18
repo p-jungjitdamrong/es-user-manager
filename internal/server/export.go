@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nont/es-user-manager/internal/es"
-	"github.com/nont/es-user-manager/internal/service"
+	"github.com/p-jungjitdamrong/es-user-manager/internal/es"
+	"github.com/p-jungjitdamrong/es-user-manager/internal/service"
 )
 
 // ---------- CSV export (access review evidence) ----------
