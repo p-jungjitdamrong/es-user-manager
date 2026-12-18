@@ -41,6 +41,46 @@ async function api(method, path, body) {
   return data;
 }
 const enc = encodeURIComponent;
+
+// ---------- settings (per browser; the server is stateless) ----------
+const PREFS_KEY = 'esum.prefs';
+const prefs = (() => {
+  const defaults = { showBuiltinRoles: false };
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') || {}; } catch (_) { /* private mode / bad JSON */ }
+  const p = { ...defaults, ...saved };
+  p.save = () => { try { localStorage.setItem(PREFS_KEY, JSON.stringify({ showBuiltinRoles: p.showBuiltinRoles })); } catch (_) { /* ignore */ } };
+  return p;
+})();
+// a built-in (reserved) role is offered in pickers only when the setting is on
+const offerRole = (r) => prefs.showBuiltinRoles || !r.reserved;
+
+function switchEl(on, label, onchange) {
+  const sw = h('button', { type: 'button', role: 'switch', class: 'switch neutral', 'aria-checked': String(on), 'aria-label': label }, h('span', { class: 'knob' }));
+  sw.addEventListener('click', () => { const v = sw.getAttribute('aria-checked') !== 'true'; sw.setAttribute('aria-checked', v); onchange(v); });
+  return sw;
+}
+
+function openSettings() {
+  const builtin = state.ov ? state.ov.roles.filter((r) => r.reserved).length : 0;
+  const status = h('p', { class: 'muted status' });
+  const showStatus = () => { status.textContent = prefs.showBuiltinRoles ? 'ตอนนี้: แสดง' : `ตอนนี้: ซ่อนอยู่ ${builtin} roles`; };
+  showStatus();
+  openDialog('Settings',
+    h('div', { class: 'box' }, h('h3', {}, 'การแสดง role'),
+      h('div', { class: 'setting' },
+        switchEl(prefs.showBuiltinRoles, 'แสดง built-in roles', (v) => {
+          prefs.showBuiltinRoles = v; prefs.save(); $('#r-reserved').checked = v; showStatus();
+          if (state.ov) renderRoles();
+        }),
+        h('div', {}, h('b', {}, 'แสดง built-in roles'),
+          h('p', { class: 'muted' }, 'role ที่ Elasticsearch สร้างมาให้ เช่น kibana_admin, monitoring_user, beats_system'),
+          h('p', { class: 'muted' }, 'ถ้าปิดไว้ จะไม่ขึ้นในรายการค้นหาตอนมอบ role, ใน wizard สร้าง user และในแท็บ Roles'),
+          h('p', { class: 'muted' }, 'user ที่ถือ role เหล่านี้อยู่แล้วยังเห็น tag ตามปกติ และพิมพ์ชื่อเต็มเพื่อมอบได้'),
+          status))),
+    h('p', { class: 'muted' }, 'การตั้งค่าเก็บไว้ในเบราว์เซอร์นี้เท่านั้น ไม่มีผลกับคนอื่น'));
+  $('#dlg').classList.add('narrow');
+}
 const clusterNames = () => state.ov.clusters.map((c) => c.name);
 const clusterInfo = (n) => state.ov.clusters.find((c) => c.name === n) || {};
 const writable = (n) => { const c = clusterInfo(n); return c.ok && !c.read_only; };
@@ -339,7 +379,7 @@ function rolesInput(value, clusterHint) {
   const open = (on) => { list.hidden = !on; input.setAttribute('aria-expanded', on); };
   const drawList = () => {
     const q = input.value.trim().toLowerCase();
-    items = known.filter((r) => !chosen.includes(r.name) && (!q || r.name.toLowerCase().includes(q) ||
+    items = known.filter((r) => !chosen.includes(r.name) && (offerRole(r) || r.name.toLowerCase() === q)).filter((r) => (!q || r.name.toLowerCase().includes(q) ||
       Object.values(r.clusters).some((c) => (c.indices || []).some((x) => x.names.some((n) => n.toLowerCase().includes(q))))))
       .sort((a, b) => (a.name.toLowerCase().startsWith(q) ? 0 : 1) - (b.name.toLowerCase().startsWith(q) ? 0 : 1) || a.name.localeCompare(b.name))
       .slice(0, 50);
@@ -360,6 +400,8 @@ function rolesInput(value, clusterHint) {
           : idx.length ? h('span', { class: 'muted mono' }, idx.slice(0, 3).join(', ') + (idx.length > 3 ? ` +${idx.length - 3}` : '')) : null);
     }));
     if (!items.length) list.append(h('li', { class: 'empty' }, 'ไม่มี role ที่ตรงกับคำค้น'));
+    const hidden = prefs.showBuiltinRoles ? 0 : known.filter((r) => r.reserved && !chosen.includes(r.name)).length;
+    if (hidden) list.append(h('li', { class: 'empty foot' }, `ซ่อน built-in roles ${hidden} รายการ (เปิดได้ใน Settings หรือพิมพ์ชื่อเต็ม)`));
     input.setAttribute('aria-activedescendant', items.length ? `${id}-${cur}` : '');
     open(true);
   };
@@ -682,7 +724,7 @@ function openCreateUser() {
   }
 
   function renderStep2() {
-    const avail = state.ov.roles.filter((r) => st.clusters.some((c) => r.clusters[c]));
+    const avail = state.ov.roles.filter((r) => st.clusters.some((c) => r.clusters[c]) && (offerRole(r) || st.roles.has(r.name)));
     for (const r of [...st.roles]) if (!avail.some((a) => a.name === r)) st.roles.delete(r);
     const search = h('input', { type: 'search', placeholder: 'ค้นหา role / index pattern' });
     const list = h('div', { class: 'opts roles-list' });
@@ -896,6 +938,8 @@ $('#refresh').addEventListener('click', () => { load(); if (!$('#tab-apikeys').h
 $('#k-invalidate').addEventListener('click', invalidateSelected);
 $('#u-create').addEventListener('click', openCreateUser);
 $('#r-create').addEventListener('click', openCreateRole);
+$('#settings').addEventListener('click', openSettings);
+$('#r-reserved').checked = prefs.showBuiltinRoles;
 $('#dlg').addEventListener('close', () => { if (!$('#app').hidden) load(); });
 
 // ---------- login ----------

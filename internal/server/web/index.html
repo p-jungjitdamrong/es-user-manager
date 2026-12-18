@@ -34,6 +34,7 @@
   <span class="loaded" id="loaded"></span>
   <span id="me" class="me"></span>
   <button id="refresh" class="ghost">Refresh</button>
+  <button id="settings" class="ghost">Settings</button>
   <button id="logout" class="ghost">Logout</button>
 </header>
 
@@ -65,7 +66,7 @@
   <section id="tab-roles" hidden>
     <div class="toolbar">
       <input id="r-search" type="search" placeholder="ค้นหา role หรือ index pattern" aria-label="ค้นหา roles">
-      <label class="check"><input type="checkbox" id="r-reserved"> แสดง reserved roles</label>
+      <label class="check"><input type="checkbox" id="r-reserved"> แสดง built-in roles</label>
       <label class="check"><input type="checkbox" id="r-diff"> เฉพาะ role ที่ definition ไม่ตรงกัน</label>
       <span class="spacer"></span>
       <a class="btn" href="api/export/roles.csv" download>Export CSV</a>

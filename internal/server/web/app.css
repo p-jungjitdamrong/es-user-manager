@@ -392,3 +392,12 @@ input.tags-q { flex: 1; min-width: 90px !important; width: auto !important; bord
 .tags-list li.cur { background: var(--accent-wash); }
 .tags-list li.off { opacity: .55; cursor: not-allowed; }
 .tags-list li.empty { color: var(--soft); cursor: default; font-size: 13px; }
+
+/* settings */
+.setting { display: flex; align-items: flex-start; gap: 14px; }
+.setting .switch { margin-top: 2px; }
+.setting p.muted { margin: 4px 0 0; }
+.tags-list li.foot { border-top: 1px solid var(--line2); margin-top: 4px; padding-top: 8px; font-size: 12px; border-radius: 0; }
+.switch.neutral { border-color: var(--line); background: color-mix(in srgb, var(--soft) 22%, var(--sheet)); }
+.switch.neutral[aria-checked=true] { background: var(--accent); border-color: var(--accent); }
+.setting .status { color: var(--ink); }
