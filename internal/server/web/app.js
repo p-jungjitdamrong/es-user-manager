@@ -314,13 +314,79 @@ async function act(target, fn, extra) {
   } catch (e) { target.replaceChildren(h('div', { class: 'results' }, h('span', { class: 'bad' }, '✘ ' + e.message))); }
 }
 
+// rolesInput is a tag picker: chosen roles as removable tags, plus a search
+// box that suggests the roles that exist (on clusterHint, if given).
+// Keyboard: type to filter, Up/Down to move, Enter or comma to add,
+// Backspace on an empty box removes the last tag, Escape closes the list.
+let tagSeq = 0;
 function rolesInput(value, clusterHint) {
-  const listId = 'roles-' + Math.random().toString(36).slice(2);
-  const names = state.ov.roles.filter((r) => !clusterHint || r.clusters[clusterHint]).map((r) => r.name);
-  return [h('input', { type: 'text', value: (value || []).join(', '), list: listId, size: 28, placeholder: 'role1, role2' }),
-    h('datalist', { id: listId }, names.map((n) => h('option', { value: n })))];
+  const id = 'tags-' + (++tagSeq);
+  const known = state.ov.roles.filter((r) => !clusterHint || r.clusters[clusterHint]);
+  const byName = new Map(known.map((r) => [r.name, r]));
+  const chosen = [...(value || [])];
+  const box = h('div', { class: 'tags' });
+  const input = h('input', { type: 'text', class: 'tags-q', autocomplete: 'off', placeholder: 'ค้นหา role',
+    role: 'combobox', 'aria-expanded': 'false', 'aria-controls': id, 'aria-autocomplete': 'list' });
+  const list = h('ul', { class: 'tags-list', id, role: 'listbox', hidden: true });
+  let items = [], cur = 0;
+
+  const blocked = (r) => r && r.grant_blocked;
+  const drawTags = () => box.replaceChildren(...chosen.map((n) => {
+    const r = byName.get(n);
+    return h('span', { class: 'tg' + (r ? '' : ' unknown'), title: r ? '' : clusterHint ? `ไม่มี role นี้ใน ${clusterHint}: user จะไม่ได้สิทธิ์จาก role นี้` : 'ไม่พบ role นี้' },
+      n, h('button', { type: 'button', class: 'x', 'aria-label': 'เอา ' + n + ' ออก', onclick: () => { remove(n); input.focus(); } }, '×'));
+  }), input);
+  const open = (on) => { list.hidden = !on; input.setAttribute('aria-expanded', on); };
+  const drawList = () => {
+    const q = input.value.trim().toLowerCase();
+    items = known.filter((r) => !chosen.includes(r.name) && (!q || r.name.toLowerCase().includes(q) ||
+      Object.values(r.clusters).some((c) => (c.indices || []).some((x) => x.names.some((n) => n.toLowerCase().includes(q))))))
+      .sort((a, b) => (a.name.toLowerCase().startsWith(q) ? 0 : 1) - (b.name.toLowerCase().startsWith(q) ? 0 : 1) || a.name.localeCompare(b.name))
+      .slice(0, 50);
+    const exact = q && known.some((r) => r.name.toLowerCase() === q);
+    if (q && !exact && !chosen.includes(input.value.trim())) items.push({ name: input.value.trim(), custom: true });
+    cur = Math.max(0, Math.min(cur, items.length - 1));
+    if (items.length && blocked(items[cur])) cur = items.findIndex((r) => !blocked(r));
+    list.replaceChildren(...items.map((r, k) => {
+      const src = !r.custom && (r.clusters[clusterHint] || Object.values(r.clusters)[0]);
+      const idx = src ? (src.indices || []).flatMap((x) => x.names) : [];
+      return h('li', { role: 'option', id: `${id}-${k}`, class: (k === cur ? 'cur' : '') + (blocked(r) ? ' off' : ''),
+        'aria-selected': k === cur, 'aria-disabled': blocked(r) ? 'true' : null,
+        onmousedown: (e) => { e.preventDefault(); if (!blocked(r)) add(r.name); } },
+        h('span', { class: 'nm' }, r.custom ? `ใช้ "${r.name}"` : r.name),
+        r.custom ? h('span', { class: 'muted' }, clusterHint ? `ไม่มีใน ${clusterHint}` : 'ไม่พบ role นี้')
+          : blocked(r) ? h('span', { class: 'badge lock' }, 'protected')
+          : r.reserved ? h('span', { class: 'muted' }, 'built-in')
+          : idx.length ? h('span', { class: 'muted mono' }, idx.slice(0, 3).join(', ') + (idx.length > 3 ? ` +${idx.length - 3}` : '')) : null);
+    }));
+    if (!items.length) list.append(h('li', { class: 'empty' }, 'ไม่มี role ที่ตรงกับคำค้น'));
+    input.setAttribute('aria-activedescendant', items.length ? `${id}-${cur}` : '');
+    open(true);
+  };
+  const add = (n) => { n = n.trim(); if (n && !chosen.includes(n)) chosen.push(n); input.value = ''; cur = 0; drawTags(); drawList(); input.focus(); };
+  const remove = (n) => { chosen.splice(chosen.indexOf(n), 1); drawTags(); if (!list.hidden) drawList(); };
+  const move = (d) => { if (!items.length) return; let k = cur;
+    for (let t = 0; t < items.length; t++) { k = (k + d + items.length) % items.length; if (!blocked(items[k])) break; }
+    cur = k; drawList(); list.children[cur] && list.children[cur].scrollIntoView({ block: 'nearest' }); };
+
+  input.addEventListener('input', () => { cur = 0; drawList(); });
+  input.addEventListener('focus', drawList);
+  input.addEventListener('blur', () => open(false));
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); list.hidden ? drawList() : move(1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+    else if (e.key === 'Enter' || e.key === ',') {
+      if (e.key === 'Enter' && list.hidden && !input.value) return;
+      e.preventDefault();
+      const r = items[cur];
+      if (r && !blocked(r) && !list.hidden) add(r.name); else if (input.value.trim() && e.key === ',') add(input.value);
+    } else if (e.key === 'Backspace' && !input.value && chosen.length) remove(chosen[chosen.length - 1]);
+    else if (e.key === 'Escape' && !list.hidden) { e.preventDefault(); e.stopPropagation(); open(false); }
+  });
+  box.addEventListener('mousedown', (e) => { if (e.target === box) { e.preventDefault(); input.focus(); } });
+  drawTags();
+  return { el: h('div', { class: 'tags-wrap' }, box, list), value: () => [...chosen] };
 }
-const parseRoles = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
 
 // policyCheck mirrors config.PasswordPolicy.Check so the operator sees
 // problems while typing; the server still enforces the same rules.
@@ -392,16 +458,16 @@ function openUser(name) {
     h('tbody', {}, present.map((c) => {
       const x = u.clusters[c];
       const out = h('div', { class: 'out' });
-      const [inp, dl] = rolesInput(x.roles, c);
+      const rp = rolesInput(x.roles, c);
       const canEdit = canChange && writable(c);
       return h('tr', {},
         h('td', { class: 'cname' }, h('b', { class: 'nw' }, c),
           x.full_name ? h('div', { class: 'muted' }, x.full_name) : null, x.email ? h('div', { class: 'muted mono' }, x.email) : null),
         h('td', { 'data-label': 'Status' }, h('div', { class: 'v status' }, canEdit ? enableSwitch(name, c, x, out)
           : x.enabled ? badge('enabled', 'ok') : badge('disabled', 'bad'))),
-        h('td', { 'data-label': 'Roles' }, h('div', { class: 'v' }, canEdit ? [inp, dl] : x.roles.map(chip))),
+        h('td', { 'data-label': 'Roles' }, h('div', { class: 'v' }, canEdit ? rp.el : x.roles.map(chip))),
         canChange ? h('td', { class: 'act' }, canEdit ? h('button', { type: 'button', class: 'sm', onclick: () => act(out, () =>
-          api('PUT', `api/users/${enc(name)}`, { clusters: [c], roles: parseRoles(inp.value), full_name: x.full_name || '', email: x.email || '', enabled: x.enabled,
+          api('PUT', `api/users/${enc(name)}`, { clusters: [c], roles: rp.value(), full_name: x.full_name || '', email: x.email || '', enabled: x.enabled,
             metadata: { [c]: x.metadata || {} } })) }, 'Save roles') : null, out) : null);
     })))));
 
@@ -439,17 +505,17 @@ function openUser(name) {
   if (admin && !u.reserved && !locked && absent.length) {
     const src = present[0];
     const pick2 = clusterPicker(absent);
-    const [inp, dl] = rolesInput(u.clusters[src].roles);
+    const rp2 = rolesInput(u.clusters[src].roles);
     const pw2 = passwordSection(false, name);
     const out2 = h('div');
     body.push(h('div', { class: 'box' }, h('h3', {}, 'เพิ่ม user นี้ไปยัง cluster อื่น'), pick2.el,
-      h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Roles'), inp, dl, h('span', { class: 'muted' }, `(copy จาก ${src})`)), pw2.el,
+      h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Roles'), rp2.el, h('span', { class: 'muted' }, `(copy จาก ${src})`)), pw2.el,
       h('button', { type: 'button', class: 'primary', onclick: async () => {
         if (!pw2.valid()) return alert('password ยังไม่ผ่าน policy');
         const p = pw2.value();
         const password = p.generate ? genLocal(name) : p.password;
         const data = await act(out2, () => api('PUT', `api/users/${enc(name)}`, { create: true, clusters: pick2.selected(),
-          roles: parseRoles(inp.value), full_name: u.clusters[src].full_name || '', email: u.clusters[src].email || '', password }),
+          roles: rp2.value(), full_name: u.clusters[src].full_name || '', email: u.clusters[src].email || '', password }),
           p.generate ? (r) => pwExtra({ ...r, password: r.ok ? password : '' }) : null);
         if (data) load();
       } }, 'Create'), out2));
