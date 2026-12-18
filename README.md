@@ -156,6 +156,7 @@ docker cp es-dev:/usr/share/elasticsearch/config/certs/http_ca.crt .   # ใช�
 
 ```bash
 make test    # go vet + unit tests (ใช้ fake ES ผ่าน httptest ไม่ต้องมี cluster จริง)
+make vuln                # govulncheck: ตรวจ CVE ของ Go stdlib และ dependency
 make build               # bin/esum, เวอร์ชันมาจาก git tag (git describe)
 ./bin/esum -version      # esum v0.1.0
 ```

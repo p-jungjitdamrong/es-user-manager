@@ -1,10 +1,11 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/p-jungjitdamrong/es-user-manager/internal/version.Version=$(VERSION)
 
-.PHONY: run test build docker integration
+.PHONY: run test build docker integration vuln
 run:    ; go run ./cmd/esum -config config.yaml
 test:   ; go vet ./... && go test ./...
 build:  ; CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o bin/esum ./cmd/esum
+vuln:   ; go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 docker: ; docker build --build-arg VERSION=$(VERSION) -t es-user-manager:$(VERSION) .
 
 # Real Elasticsearch: ES 8.15 (HTTPS) and 7.17 (HTTP, security on). Needs Docker.

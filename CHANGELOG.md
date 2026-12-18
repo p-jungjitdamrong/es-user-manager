@@ -29,6 +29,11 @@ Release แรก: ใช้จัดการ native user และ role ขอ
 - **Deploy:** Dockerfile (distroless nonroot), ตัวอย่าง Kubernetes manifest และ role สำหรับ service account
 - **Version:** `esum -version`, เวอร์ชันใน log ตอน start, `GET /api/me` และหน้าเว็บ
 
+### Security
+- Build ด้วย Go 1.27.5 (เดิม 1.24.7 ซึ่งหมด support แล้ว) ปิดช่องโหว่ของ Go standard library ทั้งหมดที่ govulncheck พบ
+  รวมถึง CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053
+- เพิ่ม `make vuln` สำหรับรัน govulncheck
+
 ### Tested
 - Unit test ด้วย fake Elasticsearch (`make test`)
 - Integration test กับ Elasticsearch จริง 8.15.3 (HTTPS) และ 7.17.24 (`make integration`)
