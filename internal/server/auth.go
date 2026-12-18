@@ -93,7 +93,7 @@ func (s *sessions) set(w http.ResponseWriter, r *http.Request, sess session) {
 }
 
 // clearCookie expires the session cookie at the current path and, behind a
-// prefix, also at "/" (where versions before v0.1.1 set it) so logout cannot
+// prefix, also at "/" (where versions before v0.2.0 set it) so logout cannot
 // leave an older, still valid cookie behind.
 func clearCookie(w http.ResponseWriter, r *http.Request) {
 	paths := []string{cookiePath(r)}
@@ -243,7 +243,7 @@ func (s *Server) recheck(ctx context.Context, p principal) (principal, error) {
 	if p.Realm == "local" || s.openMode() {
 		return p, nil
 	}
-	if p.RealmType == "" { // session from before v0.1.1: no realm type to go by
+	if p.RealmType == "" { // session from before v0.2.0: no realm type to go by
 		return p, fmt.Errorf("%w: please log in again", errRevoked)
 	}
 	if p.RealmType != "native" && p.RealmType != "reserved" {

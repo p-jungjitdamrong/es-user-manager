@@ -521,7 +521,7 @@ func TestCookiePathFollowsForwardedPrefix(t *testing.T) {
 		}
 	}
 
-	// logout behind a prefix also clears a pre-v0.1.1 cookie at "/"
+	// logout behind a prefix also clears a pre-v0.2.0 cookie at "/"
 	req, _ := http.NewRequest("POST", srv.URL+"/api/auth/logout", strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Forwarded-Prefix", "/esum")

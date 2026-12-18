@@ -31,7 +31,7 @@ spec:
       securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
       containers:
         - name: app
-          image: es-user-manager:v0.1.1   # pin เวอร์ชันเสมอ อย่าใช้ latest
+          image: es-user-manager:v0.2.0   # pin เวอร์ชันเสมอ อย่าใช้ latest
           ports: [{ containerPort: 8080 }]
           envFrom: [{ secretRef: { name: es-user-manager } }]
           volumeMounts:

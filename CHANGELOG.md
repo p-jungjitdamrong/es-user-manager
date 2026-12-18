@@ -3,10 +3,16 @@
 รูปแบบอิง [Keep a Changelog](https://keepachangelog.com/) และใช้ [Semantic Versioning](https://semver.org/)
 ระหว่าง `0.x` รูปแบบ `config.yaml` และ API อาจเปลี่ยนได้ใน minor version (จะระบุไว้ในหัวข้อ **Breaking**)
 
-## [0.1.1] - 2026-12-18
+## [0.2.0] - 2026-12-18
 
-Security release: แนะนำให้ทุกคนที่ใช้ v0.1.0 อัปเกรด config เดิมใช้ได้ทันที (`trusted_proxies` เป็น option)
-**สิ่งที่เปลี่ยนพฤติกรรม:** admin ที่ไม่ใช่ superuser จะทำบางอย่างที่เคยทำได้ไม่ได้แล้ว (ดูข้อแรกด้านล่าง)
+แก้ช่องโหว่ความปลอดภัย และหน้าเว็บออกแบบใหม่ทั้งหมด แนะนำให้ทุกคนที่ใช้ v0.1.0 อัปเกรด
+config เดิมใช้ได้ทันที (`trusted_proxies` เป็น option) และ API เหมือนเดิม
+(v0.1.1 ไม่ได้ออกจริง: ทุกอย่างที่เตรียมไว้สำหรับ v0.1.1 รวมอยู่ในเวอร์ชันนี้)
+
+**สิ่งที่เปลี่ยนพฤติกรรม:**
+- admin ที่ไม่ใช่ superuser จะทำบางอย่างที่เคยทำได้ไม่ได้แล้ว (ดูข้อแรกใน Security)
+- session ที่ login ไว้จาก v0.1.0 ต้อง login ใหม่หนึ่งครั้งหลังอัปเกรด
+- built-in roles ถูกซ่อนจากตัวเลือก role โดยค่าเริ่มต้น (เปิดได้ใน Settings)
 
 ### Security
 - **แก้ช่องโหว่ยกสิทธิ์ (privilege escalation):** ใน v0.1.0 admin ที่ไม่ใช่ superuser (เช่น `esum_admin`) ใช้
@@ -94,5 +100,5 @@ Release แรก: ใช้จัดการ native user และ role ขอ
 - ES 7.x ที่ไม่เปิด TLS บน HTTP จะปิด API key ไว้ แท็บ API keys จะแสดง error ของ cluster นั้นพร้อมวิธีแก้
 - จัดการเฉพาะ native realm (ไม่รวม LDAP / AD / SAML)
 
-[0.1.1]: https://github.com/p-jungjitdamrong/es-user-manager/releases/tag/v0.1.1
+[0.2.0]: https://github.com/p-jungjitdamrong/es-user-manager/releases/tag/v0.2.0
 [0.1.0]: https://github.com/p-jungjitdamrong/es-user-manager/releases/tag/v0.1.0
