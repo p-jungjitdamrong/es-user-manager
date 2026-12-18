@@ -48,6 +48,8 @@ Security release: แนะนำให้ทุกคนที่ใช้ v0.1
   - ใช้ฟอนต์ในเครื่องเท่านั้น (CSP ไม่อนุญาตฟอนต์ภายนอก)
 
 ### Fixed
+- หน้า user บนจอแคบ: ป้ายสถานะชนกับปุ่ม Disable และตารางล้นขอบจนมองไม่เห็นช่อง roles / ปุ่ม Save roles
+  (บนมือถือแสดงเป็นการ์ดต่อ cluster, full name และ email ย้ายไปใต้ชื่อ cluster)
 - เปิดหน้าเว็บครั้งแรกขึ้นข้อความ "session หมดอายุ" ทั้งที่ยังไม่เคย login
 - ช่อง preview ของ Sync roles แสดง `[object HTMLSpanElement]` แทนรายการ role ที่จะเพิ่ม/ลบ
 

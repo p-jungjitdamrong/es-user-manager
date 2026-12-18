@@ -386,24 +386,25 @@ function openUser(name) {
   if (locked) body.push(h('div', { class: 'note lock' }, `user นี้ถูก protect (${u.protected}) ดูได้อย่างเดียว ถ้าจะแก้ไขต้องทำที่ Elasticsearch โดยตรง`));
   else if (self && admin) body.push(h('div', { class: 'note' }, 'นี่คือบัญชีที่คุณใช้ login อยู่ reset password ได้ แต่แก้ roles, disable หรือลบตัวเองไม่ได้ (กันล็อกตัวเองออกและกันยกสิทธิ์ตัวเอง)'));
 
-  body.push(h('table', {},
-    h('thead', {}, h('tr', {}, ['Cluster', 'Status', 'Roles', 'Full name', 'Email', canChange ? '' : null].filter((x) => x !== null).map((t) => h('th', {}, t)))),
+  // one row per cluster; on narrow screens CSS stacks each row into a card using data-label
+  body.push(h('div', { class: 'tbl' }, h('table', { class: 'utbl' },
+    h('thead', {}, h('tr', {}, ['Cluster', 'Status', 'Roles', canChange ? '' : null].filter((x) => x !== null).map((t) => h('th', {}, t)))),
     h('tbody', {}, present.map((c) => {
       const x = u.clusters[c];
-      const out = h('span');
+      const out = h('div', { class: 'out' });
       const [inp, dl] = rolesInput(x.roles, c);
       const canEdit = canChange && writable(c);
       return h('tr', {},
-        h('td', { class: 'nw' }, h('b', {}, c)),
-        h('td', {}, x.enabled ? badge('enabled', 'ok') : badge('disabled', 'bad'),
-          canEdit ? h('div', {}, h('button', { type: 'button', onclick: () => act(out, () =>
-            api('POST', `api/users/${enc(name)}/${x.enabled ? 'disable' : 'enable'}`, { clusters: [c] })) }, x.enabled ? 'Disable' : 'Enable')) : null),
-        h('td', {}, canEdit ? [inp, dl] : x.roles.map(chip)),
-        h('td', {}, x.full_name || ''), h('td', { class: 'mono' }, x.email || ''),
-        canChange ? h('td', {}, canEdit ? h('button', { type: 'button', onclick: () => act(out, () =>
+        h('td', { class: 'cname' }, h('b', { class: 'nw' }, c),
+          x.full_name ? h('div', { class: 'muted' }, x.full_name) : null, x.email ? h('div', { class: 'muted mono' }, x.email) : null),
+        h('td', { 'data-label': 'Status' }, h('div', { class: 'v status' }, x.enabled ? badge('enabled', 'ok') : badge('disabled', 'bad'),
+          canEdit ? h('button', { type: 'button', class: 'sm', onclick: () => act(out, () =>
+            api('POST', `api/users/${enc(name)}/${x.enabled ? 'disable' : 'enable'}`, { clusters: [c] })) }, x.enabled ? 'Disable' : 'Enable') : null)),
+        h('td', { 'data-label': 'Roles' }, h('div', { class: 'v' }, canEdit ? [inp, dl] : x.roles.map(chip))),
+        canChange ? h('td', { class: 'act' }, canEdit ? h('button', { type: 'button', class: 'sm', onclick: () => act(out, () =>
           api('PUT', `api/users/${enc(name)}`, { clusters: [c], roles: parseRoles(inp.value), full_name: x.full_name || '', email: x.email || '', enabled: x.enabled,
             metadata: { [c]: x.metadata || {} } })) }, 'Save roles') : null, out) : null);
-    }))));
+    })))));
 
   if (admin && !locked) {
     const pick = clusterPicker(present);
