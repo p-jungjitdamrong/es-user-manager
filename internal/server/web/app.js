@@ -840,6 +840,7 @@ async function start() {
   $('#app').hidden = false;
   $('#me').textContent = `${state.me.username} (${state.me.admin ? 'admin' : 'viewer'}${state.me.realm ? ' · ' + state.me.realm : ''})`;
   $('#logout').hidden = state.me.open;
+  $('#ver').textContent = state.me.version || '';
   document.body.classList.toggle('is-admin', state.me.admin);
   load();
 }

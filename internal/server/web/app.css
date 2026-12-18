@@ -118,3 +118,5 @@ pre.diff .add { background: color-mix(in srgb, var(--ok) 18%, transparent); }
 pre.diff .del { background: color-mix(in srgb, var(--bad) 18%, transparent); }
 .add-text { color: var(--ok); font-weight: 700; } .del-text { color: var(--bad); font-weight: 700; }
 details.box > summary { cursor: pointer; display: flex; gap: 8px; align-items: center; }
+
+.ver { font-size: 12px; margin-left: -6px; }

@@ -17,6 +17,7 @@ import (
 	"github.com/p-jungjitdamrong/es-user-manager/internal/config"
 	"github.com/p-jungjitdamrong/es-user-manager/internal/es"
 	"github.com/p-jungjitdamrong/es-user-manager/internal/service"
+	"github.com/p-jungjitdamrong/es-user-manager/internal/version"
 )
 
 //go:embed web
@@ -143,7 +144,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"username": p.Name, "admin": p.Admin, "realm": p.Realm,
 		"auth_cluster": s.cfg.Auth.Cluster, "open": s.openMode(),
 		"min_password_length": s.cfg.Policy.MinLength, "password_policy": s.cfg.Policy,
-		"protected_roles": s.cfg.Protection.Roles})
+		"protected_roles": s.cfg.Protection.Roles, "version": version.Get()})
 }
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {

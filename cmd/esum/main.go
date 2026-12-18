@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -15,11 +16,17 @@ import (
 	"github.com/p-jungjitdamrong/es-user-manager/internal/es"
 	"github.com/p-jungjitdamrong/es-user-manager/internal/server"
 	"github.com/p-jungjitdamrong/es-user-manager/internal/service"
+	"github.com/p-jungjitdamrong/es-user-manager/internal/version"
 )
 
 func main() {
 	cfgPath := flag.String("config", envOr("ESUM_CONFIG", "config.yaml"), "path to config file")
+	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println("esum", version.Get())
+		return
+	}
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
@@ -53,7 +60,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() {
-		log.Info("listening", "addr", cfg.Listen, "clusters", len(clients))
+		log.Info("listening", "version", version.Get(), "addr", cfg.Listen, "clusters", len(clients))
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("server", "err", err)
 			os.Exit(1)
