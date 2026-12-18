@@ -84,14 +84,47 @@ func secureReq(r *http.Request) bool {
 func (s *sessions) set(w http.ResponseWriter, r *http.Request, sess session) {
 	sess.Exp = time.Now().Add(s.ttl).Unix()
 	http.SetCookie(w, &http.Cookie{
-		Name: cookieName, Value: s.encode(sess), Path: "/", MaxAge: int(s.ttl.Seconds()),
+		Name: cookieName, Value: s.encode(sess), Path: cookiePath(r), MaxAge: int(s.ttl.Seconds()),
 		HttpOnly: true, Secure: secureReq(r), SameSite: http.SameSiteStrictMode,
 	})
 }
 
+// clearCookie expires the session cookie at the current path and, behind a
+// prefix, also at "/" (where versions before v0.1.1 set it) so logout cannot
+// leave an older, still valid cookie behind.
 func clearCookie(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, Secure: secureReq(r), SameSite: http.SameSiteStrictMode})
+	paths := []string{cookiePath(r)}
+	if paths[0] != "/" {
+		paths = append(paths, "/")
+	}
+	for _, p := range paths {
+		http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: p, MaxAge: -1,
+			HttpOnly: true, Secure: secureReq(r), SameSite: http.SameSiteStrictMode})
+	}
+}
+
+// cookiePath scopes the session cookie to the path the browser sees esum at.
+//
+// A cookie path cannot be relative, and leaving it out makes the browser use
+// the login URL's directory (/esum/api/auth), which the other API calls would
+// not match. A reverse proxy that serves esum under a sub-path and strips it
+// tells us the prefix in X-Forwarded-Prefix (Traefik StripPrefix sets it;
+// nginx / ingress-nginx need one line, see README). Without it: "/".
+//
+// The header only changes where this browser's own cookie is sent, and
+// anything but a plain path is ignored.
+func cookiePath(r *http.Request) string {
+	p, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Prefix"), ",")
+	p = strings.TrimRight(strings.TrimSpace(p), "/")
+	if p == "" || len(p) > 128 || p[0] != '/' || strings.Contains(p, "//") || strings.Contains(p, "/.") {
+		return "/"
+	}
+	for _, c := range p {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("/-._~", c)) {
+			return "/"
+		}
+	}
+	return p
 }
 
 // limiter slows brute force: max 5 failed logins per (ip, username) per 5 min.

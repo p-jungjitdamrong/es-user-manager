@@ -18,6 +18,8 @@ Security release: แนะนำให้ทุกคนที่ใช้ v0.1
 ### Changed
 - หน้าเว็บเรียก API แบบ relative (`api/...` แทน `/api/...`) วางหลัง reverse proxy แบบ sub-path เช่น `/esum/` ได้
   ดูตัวอย่าง nginx และ ingress ใน README
+- Session cookie ผูก `Path` ตาม `X-Forwarded-Prefix` จาก reverse proxy (เช่น `/esum`) แทน `/` เสมอ
+  cookie จึงไม่ถูกส่งไปแอปอื่นบน host เดียวกัน; logout ลบ cookie แบบเก่าที่ `/` ให้ด้วย
 
 ## [0.1.0] - 2026-12-18
 

@@ -473,3 +473,63 @@ func TestWebUsesRelativePaths(t *testing.T) {
 		}
 	}
 }
+
+func TestCookiePathFollowsForwardedPrefix(t *testing.T) {
+	srv, _, _ := setup(t)
+	loginWith := func(prefix string) *http.Cookie {
+		req, _ := http.NewRequest("POST", srv.URL+"/api/auth/login",
+			strings.NewReader(`{"username":"es_admin","password":"goodpass123"}`))
+		req.Header.Set("Content-Type", "application/json")
+		if prefix != "" {
+			req.Header.Set("X-Forwarded-Prefix", prefix)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		for _, c := range resp.Cookies() {
+			if c.Name == cookieName {
+				return c
+			}
+		}
+		t.Fatalf("no session cookie for prefix %q (status %d)", prefix, resp.StatusCode)
+		return nil
+	}
+	for prefix, want := range map[string]string{
+		"":                      "/",
+		"/esum":                 "/esum",
+		"/esum/":                "/esum",
+		"/tools/esum, /other":   "/tools/esum",
+		"/esum;Domain=evil.com": "/",
+		"esum":                  "/",
+		"/../admin":             "/",
+		"//evil.com":            "/",
+		"/esum/../../":          "/",
+		"/esum%2F..":            "/",
+	} {
+		if got := loginWith(prefix).Path; got != want {
+			t.Errorf("X-Forwarded-Prefix %q: cookie path %q, want %q", prefix, got, want)
+		}
+	}
+
+	// logout behind a prefix also clears a pre-v0.1.1 cookie at "/"
+	req, _ := http.NewRequest("POST", srv.URL+"/api/auth/logout", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Forwarded-Prefix", "/esum")
+	req.AddCookie(loginWith("/esum"))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	cleared := map[string]bool{}
+	for _, c := range resp.Cookies() {
+		if c.Name == cookieName && c.MaxAge < 0 {
+			cleared[c.Path] = true
+		}
+	}
+	if !cleared["/esum"] || !cleared["/"] {
+		t.Fatalf("logout must clear /esum and /, cleared %v", cleared)
+	}
+}

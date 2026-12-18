@@ -100,8 +100,12 @@ image เป็น distroless nonroot, readOnlyRootFilesystem, ~10 MB
 ให้ proxy **ตัด prefix ออก** ก่อนส่งต่อ และ URL ต้องลงท้ายด้วย `/`
 
 ```nginx
-location = /esum { return 301 /esum/; }           # ไม่มี / ท้าย → api/ จะชี้ไปผิดที่
-location /esum/  { proxy_pass http://esum:8080/; }  # / ท้าย proxy_pass = ตัด /esum ออก
+location = /esum { return 301 /esum/; }             # ไม่มี / ท้าย → api/ จะชี้ไปผิดที่
+location /esum/ {
+  proxy_set_header X-Forwarded-Prefix /esum;          # cookie จะผูกกับ /esum เท่านั้น
+  proxy_set_header X-Forwarded-Proto  $scheme;        # https → cookie ได้ Secure
+  proxy_pass http://esum:8080/;                       # / ท้าย proxy_pass = ตัด /esum ออก
+}
 ```
 
 Kubernetes ingress-nginx:
@@ -110,6 +114,7 @@ Kubernetes ingress-nginx:
 metadata:
   annotations:
     nginx.ingress.kubernetes.io/rewrite-target: /$2
+    nginx.ingress.kubernetes.io/x-forwarded-prefix: /esum
 spec:
   rules:
     - http:
@@ -118,6 +123,10 @@ spec:
             pathType: ImplementationSpecific
             backend: { service: { name: es-user-manager, port: { number: 8080 } } }
 ```
+
+**Session cookie** ผูก `Path` ตาม header `X-Forwarded-Prefix` ที่ proxy ส่งมา เช่น `/esum`
+browser จึงไม่ส่ง cookie นี้ไปให้แอปอื่นบน host เดียวกัน (เช่น `/grafana/`) ถ้าไม่มี header นี้จะใช้ `/` ซึ่งก็ยังใช้งานได้
+Traefik `StripPrefix` ส่ง header นี้ให้เองอยู่แล้ว ส่วน header ที่ค่าไม่ใช่ path ธรรมดาจะถูกเมิน
 
 ## API
 
