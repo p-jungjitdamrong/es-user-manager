@@ -4,7 +4,7 @@
 //
 //	ES_URL=https://localhost:9201 ES_PASSWORD=... ES_CA=./http_ca.crt go test -tags integration ./internal/es/
 //
-// or simply `make integration` (starts ES 8.15 and 7.17 in Docker).
+// or simply `make integration` (starts ES 9.6, 8.15 and 7.17 in Docker).
 package es
 
 import (

@@ -20,6 +20,11 @@ Security release: แนะนำให้ทุกคนที่ใช้ v0.1
   ดูตัวอย่าง nginx และ ingress ใน README
 - Session cookie ผูก `Path` ตาม `X-Forwarded-Prefix` จาก reverse proxy (เช่น `/esum`) แทน `/` เสมอ
   cookie จึงไม่ถูกส่งไปแอปอื่นบน host เดียวกัน; logout ลบ cookie แบบเก่าที่ `/` ให้ด้วย
+- ทดสอบกับ Elasticsearch **9.6.0** แล้ว (login, reset password, enable/disable, create/delete, copy role ที่มี
+  `description` / `remote_indices`, API keys, CSV) และเพิ่ม 9.6.0 ใน `make integration`
+
+### Fixed
+- ช่อง preview ของ Sync roles แสดง `[object HTMLSpanElement]` แทนรายการ role ที่จะเพิ่ม/ลบ
 
 ## [0.1.0] - 2026-12-18
 

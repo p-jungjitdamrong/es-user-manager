@@ -174,7 +174,7 @@ write endpoint ทุกตัวต้องเป็น `Content-Type: applica
 
 ## ทดสอบกับ Elasticsearch จริง
 
-ทดสอบแล้วกับ ES **8.15.3** (HTTPS + `ca_file`) และ **7.17.24** (security เปิด / ปิด) บน Basic license:
+ทดสอบแล้วกับ ES **9.6.0** และ **8.15.3** (HTTPS + `ca_file`) และ **7.17.24** (security เปิด / ปิด) บน Basic license:
 login (ผ่าน/ผิด password/ไม่มี role), reset password (ยืนยันด้วยการ login จริงด้วย password ใหม่และเก่า), แก้ roles (password เดิมยังใช้ได้),
 disable/enable/create/delete, กัน create ทับ, protected user/role, self-protection, copy role 8.x → 7.x, DLS บน basic,
 role ที่ถูก license ปิดหลัง trial หมด, reserved user, API keys (list / invalidate / feature ปิดบน 7.x), export CSV
