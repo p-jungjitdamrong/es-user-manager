@@ -49,6 +49,8 @@ Security release: แนะนำให้ทุกคนที่ใช้ v0.1
     role ที่ไม่มีใน cluster ขึ้นเป็น tag เส้นประสีส้ม; ใช้คีย์บอร์ดได้ครบ (↑↓ Enter Backspace Esc)
   - หน้า **Settings** (เก็บในเบราว์เซอร์): ซ่อน/แสดง built-in roles ในตัวเลือก role, wizard และแท็บ Roles
     ค่าเริ่มต้นคือซ่อน; role ที่ user ถืออยู่แล้วยังแสดงเป็น tag และพิมพ์ชื่อเต็มเพื่อมอบได้
+  - Wizard สร้าง user เลือก roles **แยกต่อ cluster** เป็น tag (ค้นหาเฉพาะ role ที่มีใน cluster นั้น) พร้อมปุ่ม
+    "ใช้ชุดนี้กับทุก cluster"; หน้าสรุปแสดง roles ต่อ cluster และใช้ password เดียวกันทุก cluster
   - เปิดแถวในตารางด้วยคีย์บอร์ด (Tab + Enter) ได้, รองรับ dark mode, จอมือถือ และ reduced motion
   - ใช้ฟอนต์ในเครื่องเท่านั้น (CSP ไม่อนุญาตฟอนต์ภายนอก)
 

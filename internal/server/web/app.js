@@ -359,7 +359,7 @@ async function act(target, fn, extra) {
 // Keyboard: type to filter, Up/Down to move, Enter or comma to add,
 // Backspace on an empty box removes the last tag, Escape closes the list.
 let tagSeq = 0;
-function rolesInput(value, clusterHint) {
+function rolesInput(value, clusterHint, onChange) {
   const id = 'tags-' + (++tagSeq);
   const known = state.ov.roles.filter((r) => !clusterHint || r.clusters[clusterHint]);
   const byName = new Map(known.map((r) => [r.name, r]));
@@ -405,14 +405,15 @@ function rolesInput(value, clusterHint) {
     input.setAttribute('aria-activedescendant', items.length ? `${id}-${cur}` : '');
     open(true);
   };
-  const add = (n) => { n = n.trim(); if (n && !chosen.includes(n)) chosen.push(n); input.value = ''; cur = 0; drawTags(); drawList(); input.focus(); };
-  const remove = (n) => { chosen.splice(chosen.indexOf(n), 1); drawTags(); if (!list.hidden) drawList(); };
+  const changed = () => { if (onChange) onChange([...chosen]); };
+  const add = (n) => { n = n.trim(); if (n && !chosen.includes(n)) chosen.push(n); input.value = ''; cur = 0; drawTags(); input.focus(); open(false); changed(); };
+  const remove = (n) => { chosen.splice(chosen.indexOf(n), 1); drawTags(); if (!list.hidden) drawList(); changed(); };
   const move = (d) => { if (!items.length) return; let k = cur;
     for (let t = 0; t < items.length; t++) { k = (k + d + items.length) % items.length; if (!blocked(items[k])) break; }
     cur = k; drawList(); list.children[cur] && list.children[cur].scrollIntoView({ block: 'nearest' }); };
 
   input.addEventListener('input', () => { cur = 0; drawList(); });
-  input.addEventListener('focus', drawList);
+  input.addEventListener('click', drawList);
   input.addEventListener('blur', () => open(false));
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); list.hidden ? drawList() : move(1); }
@@ -657,7 +658,7 @@ function genLocal(username = '') {
 // Create-user wizard. Steps follow the data dependency:
 // user info → clusters (where it does not exist yet) → roles (from those clusters) → password + review.
 function openCreateUser() {
-  const st = { step: 0, name: '', full: '', email: '', clusters: [], roles: new Set(), pwMode: 'generate', password: '' };
+  const st = { step: 0, name: '', full: '', email: '', clusters: [], roles: {}, pwMode: 'generate', password: '' };
   const steps = ['ข้อมูล user', 'Clusters', 'Roles', 'Password & ยืนยัน'];
   const existsIn = (n) => Object.keys((state.ov.users.find((u) => u.username === n) || {}).clusters || {});
 
@@ -723,38 +724,29 @@ function openCreateUser() {
       () => (st.clusters.length ? '' : 'เลือกอย่างน้อย 1 cluster')];
   }
 
+  // Roles are chosen per cluster: each cluster has its own role set, so the
+  // picker only suggests roles that exist there.
   function renderStep2() {
-    const avail = state.ov.roles.filter((r) => st.clusters.some((c) => r.clusters[c]) && (offerRole(r) || st.roles.has(r.name)));
-    for (const r of [...st.roles]) if (!avail.some((a) => a.name === r)) st.roles.delete(r);
-    const search = h('input', { type: 'search', placeholder: 'ค้นหา role / index pattern' });
-    const list = h('div', { class: 'opts roles-list' });
-    const summary = h('div', { class: 'muted' });
-    const upd = () => { summary.replaceChildren('เลือกแล้ว: ', ...(st.roles.size ? [...st.roles].map(chip) : ['—'])); };
-    const draw = () => {
-      const q = search.value.trim().toLowerCase();
-      list.replaceChildren(...avail.filter((r) => !q || r.name.toLowerCase().includes(q) ||
-        Object.values(r.clusters).some((c) => (c.indices || []).some((i) => i.names.some((n) => n.toLowerCase().includes(q)))))
-        .map((r) => {
-          const missing = st.clusters.filter((c) => !r.clusters[c]);
-          const disabledIn = st.clusters.filter((c) => r.clusters[c] && r.clusters[c].disabled);
-          const src = r.clusters[st.clusters.find((c) => r.clusters[c])];
-          const idx = (src.indices || []).flatMap((i) => i.names);
-          const prot = !!r.grant_blocked;
-          return h('label', { class: 'opt' + (prot ? ' off' : ''), title: prot ? `มอบ role นี้ไม่ได้ (${r.protected_reason || 'protected'}) ให้ superuser มอบ หรือมอบที่ Elasticsearch โดยตรง` : '' },
-            h('input', { type: 'checkbox', disabled: prot, checked: st.roles.has(r.name), onchange: (e) => { e.target.checked ? st.roles.add(r.name) : st.roles.delete(r.name); upd(); } }),
-            h('span', { class: 'grow' }, h('b', {}, r.name), r.reserved ? badge('built-in', 'muted') : null,
-              h('div', { class: 'muted mono' }, idx.length ? idx.slice(0, 4).join(', ') + (idx.length > 4 ? ` +${idx.length - 4}` : '') : (src.cluster || []).join(', '))),
-            prot ? badge('protected', 'lock') : null,
-            missing.length ? badge('ไม่มีใน ' + missing.join(', '), 'warn') : null,
-            disabledIn.length ? badge('disabled by license', 'bad') : null);
-        }));
-    };
-    search.addEventListener('input', draw);
-    draw(); upd();
-    return [h('div', {}, search, list, summary),
+    for (const c of Object.keys(st.roles)) if (!st.clusters.includes(c)) delete st.roles[c];
+    const cards = st.clusters.map((c) => {
+      const info = clusterInfo(c);
+      st.roles[c] ||= [];
+      const count = h('span', { class: 'muted' });
+      const showCount = () => { count.textContent = st.roles[c].length ? `${st.roles[c].length} role${st.roles[c].length > 1 ? "s" : ""}` : 'ยังไม่ได้เลือก'; };
+      const picker = rolesInput(st.roles[c], c, (v) => { st.roles[c] = v; showCount(); });
+      showCount();
+      const copy = st.clusters.length > 1 ? h('button', { type: 'button', class: 'sm', onclick: () => {
+        for (const o of st.clusters) st.roles[o] = [...st.roles[c]];
+        render(`.wz-card[data-c="${CSS.escape(c)}"] input.tags-q`);
+      } }, 'ใช้ชุดนี้กับทุก cluster') : null;
+      return h('div', { class: 'wz-card', 'data-c': c },
+        h('div', { class: 'wz-card-head' }, h('b', {}, c), h('span', { class: 'muted' }, info.ok ? `ES ${info.version}` : ''), h('span', { class: 'spacer' }), count),
+        picker.el, copy ? h('div', { class: 'wz-card-foot' }, copy) : null);
+    });
+    return [h('div', {}, h('p', { class: 'muted' }, 'เลือก roles ของแต่ละ cluster: รายการค้นหาแสดงเฉพาะ role ที่มีใน cluster นั้น'), cards),
       () => {
-        if (!st.roles.size) return 'เลือกอย่างน้อย 1 role (user ที่ไม่มี role จะ login ได้แต่ทำอะไรไม่ได้)';
-        return '';
+        const empty = st.clusters.filter((c) => !st.roles[c].length);
+        return empty.length ? `เลือกอย่างน้อย 1 role ใน ${empty.join(', ')} (user ที่ไม่มี role จะ login ได้แต่ทำอะไรไม่ได้)` : '';
       }];
   }
 
@@ -772,10 +764,9 @@ function openCreateUser() {
     const hints = policyHints(pw, () => st.name);
     hints.el.hidden = st.pwMode !== 'manual';
     const warn = [];
-    for (const r of st.roles) {
-      const rv = state.ov.roles.find((x) => x.name === r);
-      const miss = st.clusters.filter((c) => !rv.clusters[c]);
-      if (miss.length) warn.push(`role ${r} ไม่มีใน ${miss.join(', ')} user จะไม่ได้สิทธิ์จาก role นี้ใน cluster นั้น`);
+    for (const c of st.clusters) {
+      const miss = st.roles[c].filter((r) => !(state.ov.roles.find((x) => x.name === r) || { clusters: {} }).clusters[c]);
+      if (miss.length) warn.push(`${c}: ไม่มี role ${miss.join(', ')} user จะไม่ได้สิทธิ์จาก role เหล่านี้จนกว่าจะสร้าง role`);
     }
     const row = (k, v) => [h('div', { class: 'muted' }, k), h('div', {}, v)];
     return [h('div', {},
@@ -783,7 +774,7 @@ function openCreateUser() {
       h('h3', {}, 'สรุปก่อนสร้าง'),
       h('div', { class: 'review' },
         row('Username', h('b', {}, st.name)), row('Full name', st.full || '—'), row('Email', st.email || '—'),
-        row('Clusters', st.clusters.map(chip)), row('Roles', [...st.roles].map(chip))),
+        st.clusters.map((c) => row(`Roles ใน ${c}`, st.roles[c].map(chip)))),
       warn.map((w) => h('div', { class: 'warn-text' }, '⚠ ' + w))),
     () => (st.pwMode === 'manual' && !hints.ok() ? 'password ยังไม่ผ่าน policy (ดูรายการด้านบน)' : '')];
   }
@@ -793,8 +784,19 @@ function openCreateUser() {
     nav.querySelectorAll('button').forEach((b) => { b.disabled = true; });
     const out = h('div');
     err.replaceWith(out);
-    const data = await act(out, () => api('PUT', `api/users/${enc(st.name)}`, { create: true, clusters: st.clusters,
-      roles: [...st.roles], full_name: st.full, email: st.email, password }),
+    // one request per distinct role set, same password everywhere
+    const groups = new Map();
+    for (const c of st.clusters) { const k = JSON.stringify([...st.roles[c]].sort()); groups.set(k, [...(groups.get(k) || []), c]); }
+    const data = await act(out, async () => {
+      const results = [];
+      for (const [k, clusters] of groups) {
+        try {
+          results.push(...(await api('PUT', `api/users/${enc(st.name)}`, { create: true, clusters, roles: JSON.parse(k),
+            full_name: st.full, email: st.email, password })).results);
+        } catch (e) { results.push(...clusters.map((cluster) => ({ cluster, ok: false, error: e.message }))); }
+      }
+      return { results };
+    },
       st.pwMode === 'generate' ? (r) => pwExtra({ ...r, password: r.ok ? password : '' }) : null);
     if (!data) { nav.querySelectorAll('button').forEach((b) => { b.disabled = false; }); return; }
     nav.replaceChildren(h('span', { class: 'muted' }, st.pwMode === 'generate' ? 'copy password ก่อนปิด ระบบจะไม่แสดงอีก' : ''),

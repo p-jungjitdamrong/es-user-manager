@@ -401,3 +401,14 @@ input.tags-q { flex: 1; min-width: 90px !important; width: auto !important; bord
 .switch.neutral { border-color: var(--line); background: color-mix(in srgb, var(--soft) 22%, var(--sheet)); }
 .switch.neutral[aria-checked=true] { background: var(--accent); border-color: var(--accent); }
 .setting .status { color: var(--ink); }
+
+/* wizard: roles per cluster */
+.wz-card { border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; margin: 10px 0; background: var(--sheet); }
+.wz-card-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+.wz-card-head b { font-family: var(--mono); font-size: 14px; }
+.wz-card-foot { margin-top: 8px; display: flex; justify-content: flex-end; }
+.wz-card .tags-wrap { min-width: 0; }
+.review > div:nth-child(even) .tag { margin-bottom: 3px; }
+.opt { min-width: 0; }
+.opt input[type=password] { min-width: 0; width: 100%; }
+.opt > :not(input):not(.grow) { flex: none; }
