@@ -455,3 +455,21 @@ func TestAPIKeys(t *testing.T) {
 		t.Fatalf("invalidate failed: %s", e)
 	}
 }
+
+// The UI must use relative URLs ("api/...", not "/api/...") so it keeps
+// working behind a reverse proxy that serves it under a sub-path (/esum/).
+func TestWebUsesRelativePaths(t *testing.T) {
+	for _, f := range []string{"web/index.html", "web/app.js"} {
+		b, err := webFS.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			for _, bad := range []string{`'/api/`, "`/api/", `"/api/`, `href="/`, `src="/`} {
+				if strings.Contains(line, bad) {
+					t.Errorf("%s:%d uses an absolute path (%s): %s", f, i+1, bad, strings.TrimSpace(line))
+				}
+			}
+		}
+	}
+}

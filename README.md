@@ -94,6 +94,31 @@ kubectl apply -f deploy/k8s.yaml   # แก้ Secret/ConfigMap/image ก่อ�
 
 image เป็น distroless nonroot, readOnlyRootFilesystem, ~10 MB
 
+### 4. วางหลัง reverse proxy แบบ sub-path (ไม่บังคับ)
+
+หน้าเว็บเรียก API แบบ relative (`api/...`) จึงวางไว้ใต้ path ย่อยได้ เช่น `https://tools.example/esum/`
+ให้ proxy **ตัด prefix ออก** ก่อนส่งต่อ และ URL ต้องลงท้ายด้วย `/`
+
+```nginx
+location = /esum { return 301 /esum/; }           # ไม่มี / ท้าย → api/ จะชี้ไปผิดที่
+location /esum/  { proxy_pass http://esum:8080/; }  # / ท้าย proxy_pass = ตัด /esum ออก
+```
+
+Kubernetes ingress-nginx:
+
+```yaml
+metadata:
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+spec:
+  rules:
+    - http:
+        paths:
+          - path: /esum(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend: { service: { name: es-user-manager, port: { number: 8080 } } }
+```
+
 ## API
 
 | Method | Path | Body |

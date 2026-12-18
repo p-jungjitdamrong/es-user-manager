@@ -26,7 +26,7 @@ async function api(method, path, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await r.json().catch(() => ({}));
-  if (r.status === 401 && !path.startsWith('/api/auth/')) { showLogin('session หมดอายุ กรุณา login ใหม่'); throw new Error('login required'); }
+  if (r.status === 401 && !path.startsWith('api/auth/')) { showLogin('session หมดอายุ กรุณา login ใหม่'); throw new Error('login required'); }
   if (!r.ok) throw new Error(data.error || r.statusText);
   return data;
 }
@@ -40,7 +40,7 @@ const writable = (n) => { const c = clusterInfo(n); return c.ok && !c.read_only;
 async function load() {
   $('#refresh').disabled = true;
   try {
-    state.ov = await api('GET', '/api/overview');
+    state.ov = await api('GET', 'api/overview');
     $('#loaded').textContent = 'โหลดล่าสุด ' + new Date().toLocaleTimeString();
     renderClusters(); renderUsers(); renderRoles();
   } catch (e) { if (e.message !== 'login required') alert('โหลดข้อมูลไม่สำเร็จ: ' + e.message); }
@@ -154,7 +154,7 @@ async function bulkUsers(action, names) {
       const line = h('div', {}, h('b', {}, p.name), ' ', h('span', { class: 'muted' }, 'กำลังทำงาน...'));
       out.append(line);
       try {
-        const data = await api('POST', `/api/users/${enc(p.name)}/${action}`, { clusters: p.clusters });
+        const data = await api('POST', `api/users/${enc(p.name)}/${action}`, { clusters: p.clusters });
         line.replaceChildren(h('b', {}, p.name), ' ', ...data.results.map((r) =>
           h('span', { class: r.ok ? 'ok' : 'bad', title: r.error || '' }, (r.ok ? ' ✔ ' : ' ✘ ') + r.cluster + (r.ok ? '' : ` (${r.error})`))));
       } catch (e) { line.replaceChildren(h('b', {}, p.name), h('span', { class: 'bad' }, ' ✘ ' + e.message)); }
@@ -200,7 +200,7 @@ state.ksel = new Set(); // "cluster/id"
 
 async function loadKeys() {
   try {
-    state.keys = await api('GET', '/api/apikeys');
+    state.keys = await api('GET', 'api/apikeys');
     renderKeys();
   } catch (e) { if (e.message !== 'login required') $('#k-errors').replaceChildren(h('div', { class: 'note bad' }, e.message)); }
 }
@@ -259,7 +259,7 @@ async function invalidateSelected() {
   if (prompt(`Invalidate ${n} API keys — ระบบที่ใช้ key เหล่านี้จะเรียก ES ไม่ได้ทันที และย้อนกลับไม่ได้\nพิมพ์ INVALIDATE ${n} เพื่อยืนยัน`) !== `INVALIDATE ${n}`) return;
   const results = [];
   for (const [cluster, ids] of Object.entries(byCluster)) {
-    try { results.push(...(await api('POST', '/api/apikeys/invalidate', { cluster, ids })).results); }
+    try { results.push(...(await api('POST', 'api/apikeys/invalidate', { cluster, ids })).results); }
     catch (e) { results.push({ cluster, ok: false, error: e.message }); }
   }
   state.ksel.clear();
@@ -385,11 +385,11 @@ function openUser(name) {
         h('td', {}, h('b', {}, c)),
         h('td', {}, x.enabled ? badge('enabled', 'ok') : badge('disabled', 'bad'),
           canEdit ? h('div', {}, h('button', { type: 'button', onclick: () => act(out, () =>
-            api('POST', `/api/users/${enc(name)}/${x.enabled ? 'disable' : 'enable'}`, { clusters: [c] })) }, x.enabled ? 'Disable' : 'Enable')) : null),
+            api('POST', `api/users/${enc(name)}/${x.enabled ? 'disable' : 'enable'}`, { clusters: [c] })) }, x.enabled ? 'Disable' : 'Enable')) : null),
         h('td', {}, canEdit ? [inp, dl] : x.roles.map(chip)),
         h('td', {}, x.full_name || ''), h('td', {}, x.email || ''),
         canChange ? h('td', {}, canEdit ? h('button', { type: 'button', onclick: () => act(out, () =>
-          api('PUT', `/api/users/${enc(name)}`, { clusters: [c], roles: parseRoles(inp.value), full_name: x.full_name || '', email: x.email || '', enabled: x.enabled,
+          api('PUT', `api/users/${enc(name)}`, { clusters: [c], roles: parseRoles(inp.value), full_name: x.full_name || '', email: x.email || '', enabled: x.enabled,
             metadata: { [c]: x.metadata || {} } })) }, 'Save roles') : null, out) : null);
     }))));
 
@@ -401,7 +401,7 @@ function openUser(name) {
       h('button', { type: 'button', class: 'primary', onclick: () => {
         if (!pw.valid()) return alert('password ยังไม่ผ่าน policy');
         if (!confirm(`Reset password ของ ${name} บน ${pick.selected().join(', ')} ?`)) return;
-        act(out, () => api('POST', `/api/users/${enc(name)}/password`, { clusters: pick.selected(), ...pw.value() }), pwExtra);
+        act(out, () => api('POST', `api/users/${enc(name)}/password`, { clusters: pick.selected(), ...pw.value() }), pwExtra);
       } }, 'Reset password'), out,
       h('div', { class: 'muted' }, 'password ที่ generate จะแสดงครั้งเดียว — ระบบไม่เก็บไว้ที่ไหนเลย')));
   }
@@ -416,10 +416,10 @@ function openUser(name) {
       h('div', { class: 'row' },
         h('button', { type: 'button', class: 'danger', disabled: !live.length, onclick: async () => {
           if (!confirm(`Disable ${name} บน ${live.join(', ')} ?`)) return;
-          await act(out, () => api('POST', `/api/users/${enc(name)}/disable`, { clusters: live }));
+          await act(out, () => api('POST', `api/users/${enc(name)}/disable`, { clusters: live }));
         } }, `Disable ทุก cluster (${live.length})`),
         h('button', { type: 'button', disabled: !dead.length, onclick: () =>
-          act(out, () => api('POST', `/api/users/${enc(name)}/enable`, { clusters: dead })) }, `Enable ทุก cluster (${dead.length})`)), out));
+          act(out, () => api('POST', `api/users/${enc(name)}/enable`, { clusters: dead })) }, `Enable ทุก cluster (${dead.length})`)), out));
 
     if (present.length > 1) body.push(syncRolesBox(u));
   }
@@ -436,7 +436,7 @@ function openUser(name) {
         if (!pw2.valid()) return alert('password ยังไม่ผ่าน policy');
         const p = pw2.value();
         const password = p.generate ? genLocal(name) : p.password;
-        const data = await act(out2, () => api('PUT', `/api/users/${enc(name)}`, { create: true, clusters: pick2.selected(),
+        const data = await act(out2, () => api('PUT', `api/users/${enc(name)}`, { create: true, clusters: pick2.selected(),
           roles: parseRoles(inp.value), full_name: u.clusters[src].full_name || '', email: u.clusters[src].email || '', password }),
           p.generate ? (r) => pwExtra({ ...r, password: r.ok ? password : '' }) : null);
         if (data) load();
@@ -451,7 +451,7 @@ function openUser(name) {
         const sel = pick3.selected();
         if (!sel.length) return alert('เลือก cluster ก่อน');
         if (prompt(`พิมพ์ "${name}" เพื่อยืนยันการลบจาก ${sel.join(', ')}`) !== name) return;
-        if (await act(out3, () => api('POST', `/api/users/${enc(name)}/delete`, { clusters: sel }))) load();
+        if (await act(out3, () => api('POST', `api/users/${enc(name)}/delete`, { clusters: sel }))) load();
       } }, 'Delete'), out3));
   }
   openDialog(`User: ${name}` + (u.reserved ? ' (reserved)' : ''), ...body);
@@ -492,7 +492,7 @@ function syncRolesBox(u) {
     for (const p of targets) { // per cluster: keep each cluster's own name/email/enabled/metadata
       const x = u.clusters[p.c];
       try {
-        const d = await api('PUT', `/api/users/${enc(u.username)}`, { clusters: [p.c], roles, full_name: x.full_name || '',
+        const d = await api('PUT', `api/users/${enc(u.username)}`, { clusters: [p.c], roles, full_name: x.full_name || '',
           email: x.email || '', enabled: x.enabled, metadata: { [p.c]: x.metadata || {} } });
         results.push(...d.results);
       } catch (e) { results.push({ cluster: p.c, ok: false, error: e.message }); }
@@ -655,7 +655,7 @@ function openCreateUser() {
     nav.querySelectorAll('button').forEach((b) => { b.disabled = true; });
     const out = h('div');
     err.replaceWith(out);
-    const data = await act(out, () => api('PUT', `/api/users/${enc(st.name)}`, { create: true, clusters: st.clusters,
+    const data = await act(out, () => api('PUT', `api/users/${enc(st.name)}`, { create: true, clusters: st.clusters,
       roles: [...st.roles], full_name: st.full, email: st.email, password }),
       st.pwMode === 'generate' ? (r) => pwExtra({ ...r, password: r.ok ? password : '' }) : null);
     if (!data) { nav.querySelectorAll('button').forEach((b) => { b.disabled = false; }); return; }
@@ -699,7 +699,7 @@ function openRole(name) {
       h('button', { type: 'button', class: 'primary', onclick: async () => {
         let d; try { d = JSON.parse(ta.value); } catch (e) { return alert('JSON ไม่ถูกต้อง: ' + e.message); }
         if (!confirm(`Apply role ${name} ไปที่ ${pick.selected().join(', ')} ?`)) return;
-        if (await act(out, () => api('PUT', `/api/roles/${enc(name)}`, { clusters: pick.selected(), definition: d }))) load();
+        if (await act(out, () => api('PUT', `api/roles/${enc(name)}`, { clusters: pick.selected(), definition: d }))) load();
       } }, 'Apply'), out));
 
     const pick2 = clusterPicker(present, () => false);
@@ -709,7 +709,7 @@ function openRole(name) {
         const sel = pick2.selected();
         if (!sel.length) return alert('เลือก cluster ก่อน');
         if (prompt(`พิมพ์ "${name}" เพื่อยืนยันการลบจาก ${sel.join(', ')}`) !== name) return;
-        if (await act(out2, () => api('POST', `/api/roles/${enc(name)}/delete`, { clusters: sel }))) load();
+        if (await act(out2, () => api('POST', `api/roles/${enc(name)}/delete`, { clusters: sel }))) load();
       } }, 'Delete'), out2));
   }
   openDialog(`Role: ${name}` + (r.reserved ? ' (reserved, read-only)' : ''), ...body);
@@ -781,7 +781,7 @@ function openCreateRole() {
     h('button', { type: 'button', class: 'primary', onclick: async () => {
       if (!name.value.trim()) return alert('ใส่ชื่อ role');
       let d; try { d = JSON.parse(ta.value); } catch (e) { return alert('JSON ไม่ถูกต้อง: ' + e.message); }
-      if (await act(out, () => api('PUT', `/api/roles/${enc(name.value.trim())}`, { clusters: pick.selected(), definition: d }))) load();
+      if (await act(out, () => api('PUT', `api/roles/${enc(name.value.trim())}`, { clusters: pick.selected(), definition: d }))) load();
     } }, 'Create'), out);
 }
 
@@ -809,7 +809,7 @@ async function showLogin(msg) {
   $('#login').hidden = false;
   $('#login-err').textContent = msg || '';
   try {
-    const info = await api('GET', '/api/auth/info');
+    const info = await api('GET', 'api/auth/info');
     const parts = [];
     if (info.cluster) parts.push(`ใช้ Elasticsearch user ของ cluster "${info.cluster}" — ต้องมี role ${[...info.admin_roles, ...(info.viewer_roles || [])].join(' / ')}`);
     if (info.local_users) parts.push('หรือ local break-glass account');
@@ -822,20 +822,20 @@ $('#login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   $('#login-err').textContent = '';
   try {
-    await api('POST', '/api/auth/login', { username: $('#login-user').value, password: $('#login-pass').value });
+    await api('POST', 'api/auth/login', { username: $('#login-user').value, password: $('#login-pass').value });
     $('#login-pass').value = '';
     start();
   } catch (err) { $('#login-err').textContent = err.message; }
 });
 
 $('#logout').addEventListener('click', async () => {
-  await api('POST', '/api/auth/logout', {}).catch(() => {});
+  await api('POST', 'api/auth/logout', {}).catch(() => {});
   state.ov = null;
   showLogin();
 });
 
 async function start() {
-  try { state.me = await api('GET', '/api/me'); } catch (_) { return; }
+  try { state.me = await api('GET', 'api/me'); } catch (_) { return; }
   $('#login').hidden = true;
   $('#app').hidden = false;
   $('#me').textContent = `${state.me.username} (${state.me.admin ? 'admin' : 'viewer'}${state.me.realm ? ' · ' + state.me.realm : ''})`;

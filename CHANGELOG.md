@@ -5,7 +5,7 @@
 
 ## [0.1.1] - 2026-12-18
 
-Security release: แนะนำให้ทุกคนที่ใช้ v0.1.0 อัปเกรด ไม่มีการเปลี่ยน config หรือ API
+Security release: แนะนำให้ทุกคนที่ใช้ v0.1.0 อัปเกรด ไม่มีการเปลี่ยน config และ API ฝั่ง server ยังเหมือนเดิม
 
 ### Security
 - Build ด้วย Go 1.27.5 (เดิม 1.24.7 ซึ่งหมด support แล้ว) ปิดช่องโหว่ของ Go standard library ทั้งหมดที่ govulncheck พบ
@@ -14,6 +14,10 @@ Security release: แนะนำให้ทุกคนที่ใช้ v0.1
 - Dockerfile ใช้ `golang:1.27-alpine` ให้ได้ patch ล่าสุดของ Go 1.27 ทุกครั้งที่ build และ `make docker` ใช้ `--pull`
   ส่วน `go.mod` กำหนดขั้นต่ำไว้ที่ 1.27.5
 - `esum -version` และ log ตอน start แสดงเวอร์ชัน Go ที่ใช้ build
+
+### Changed
+- หน้าเว็บเรียก API แบบ relative (`api/...` แทน `/api/...`) วางหลัง reverse proxy แบบ sub-path เช่น `/esum/` ได้
+  ดูตัวอย่าง nginx และ ingress ใน README
 
 ## [0.1.0] - 2026-12-18
 
