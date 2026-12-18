@@ -3,78 +3,89 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>ES User Manager</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <section id="login" class="login" hidden>
-  <form id="login-form" class="login-card">
+  <div class="login-side" aria-hidden="true">
+    <div class="mark"><span></span><span></span><span></span><span></span></div>
+  </div>
+  <form id="login-form" class="login-form">
     <h1>ES User Manager</h1>
-    <p class="muted" id="login-hint"></p>
+    <p class="lede">จัดการ user, role และ API key ของ Elasticsearch ทุก cluster ในหน้าเดียว</p>
+    <p class="hint" id="login-hint"></p>
     <label>Username<input id="login-user" autocomplete="username" required></label>
     <label>Password<input id="login-pass" type="password" autocomplete="current-password" required></label>
-    <button class="primary" type="submit">Login</button>
-    <div id="login-err" class="err"></div>
+    <button class="primary" type="submit">เข้าสู่ระบบ</button>
+    <div id="login-err" class="err" role="alert"></div>
   </form>
 </section>
 
-<div id="app" hidden>
-<header>
-  <h1>ES User Manager</h1>
-  <span class="muted ver" id="ver"></span>
-  <span class="muted" id="loaded"></span>
+<div id="app" class="shell" hidden>
+<header class="top">
+  <div class="brand">
+    <div class="mark" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+    <b>ES User Manager</b>
+    <span class="ver" id="ver"></span>
+  </div>
   <span class="spacer"></span>
-  <span id="me" class="muted"></span>
-  <button id="refresh">Refresh</button>
-  <button id="logout">Logout</button>
+  <span class="loaded" id="loaded"></span>
+  <span id="me" class="me"></span>
+  <button id="refresh" class="ghost">Refresh</button>
+  <button id="logout" class="ghost">Logout</button>
 </header>
 
-<section id="clusters" class="clusters"></section>
-
-<nav class="tabs">
-  <button data-tab="users" class="active">Users</button>
-  <button data-tab="roles">Roles</button>
-  <button data-tab="apikeys">API Keys</button>
-</nav>
+<aside class="rail" aria-label="Clusters">
+  <h2>Clusters</h2>
+  <div id="clusters" class="clusters"></div>
+</aside>
 
 <main>
+  <nav class="tabs" role="tablist">
+    <button data-tab="users" class="active" role="tab" aria-selected="true">Users</button>
+    <button data-tab="roles" role="tab" aria-selected="false">Roles</button>
+    <button data-tab="apikeys" role="tab" aria-selected="false">API Keys</button>
+  </nav>
+
   <section id="tab-users">
     <div class="toolbar">
-      <input id="u-search" type="search" placeholder="ค้นหา username / role / email">
-      <label><input type="checkbox" id="u-reserved"> แสดง reserved users</label>
-      <label><input type="checkbox" id="u-diff"> เฉพาะที่ role ไม่ตรงกันข้าม cluster</label>
+      <input id="u-search" type="search" placeholder="ค้นหา username, role หรือ email" aria-label="ค้นหา users">
+      <label class="check"><input type="checkbox" id="u-reserved"> แสดง reserved users</label>
+      <label class="check"><input type="checkbox" id="u-diff"> เฉพาะ user ที่ roles ไม่ตรงกันข้าม cluster</label>
       <span class="spacer"></span>
-      <a class="btn" href="api/export/users.csv" download>⬇ Export CSV</a>
-      <button id="u-create" class="primary admin-only">+ Create user</button>
+      <a class="btn" href="api/export/users.csv" download>Export CSV</a>
+      <button id="u-create" class="primary admin-only">Create user</button>
     </div>
+    <div class="table-wrap"><table id="u-table" class="matrix"></table></div>
     <div id="u-bulk" class="bulk" hidden></div>
-    <div class="table-wrap"><table id="u-table"></table></div>
   </section>
 
   <section id="tab-roles" hidden>
     <div class="toolbar">
-      <input id="r-search" type="search" placeholder="ค้นหา role / index pattern">
-      <label><input type="checkbox" id="r-reserved"> แสดง reserved roles</label>
-      <label><input type="checkbox" id="r-diff"> เฉพาะที่ definition ไม่ตรงกัน</label>
+      <input id="r-search" type="search" placeholder="ค้นหา role หรือ index pattern" aria-label="ค้นหา roles">
+      <label class="check"><input type="checkbox" id="r-reserved"> แสดง reserved roles</label>
+      <label class="check"><input type="checkbox" id="r-diff"> เฉพาะ role ที่ definition ไม่ตรงกัน</label>
       <span class="spacer"></span>
-      <a class="btn" href="api/export/roles.csv" download>⬇ Export CSV</a>
-      <button id="r-create" class="primary admin-only">+ Create role</button>
+      <a class="btn" href="api/export/roles.csv" download>Export CSV</a>
+      <button id="r-create" class="primary admin-only">Create role</button>
     </div>
-    <div class="table-wrap"><table id="r-table"></table></div>
+    <div class="table-wrap"><table id="r-table" class="matrix"></table></div>
   </section>
 
   <section id="tab-apikeys" hidden>
     <div class="toolbar">
-      <input id="k-search" type="search" placeholder="ค้นหา ชื่อ key / owner / id">
-      <select id="k-status">
+      <input id="k-search" type="search" placeholder="ค้นหาชื่อ key, owner หรือ id" aria-label="ค้นหา API keys">
+      <select id="k-status" aria-label="สถานะ key">
         <option value="active">เฉพาะ active</option>
         <option value="expired">expired</option>
         <option value="invalidated">invalidated</option>
         <option value="all">ทั้งหมด</option>
       </select>
-      <label><input type="checkbox" id="k-noexp"> เฉพาะที่ไม่มีวันหมดอายุ</label>
+      <label class="check"><input type="checkbox" id="k-noexp"> เฉพาะ key ที่ไม่มีวันหมดอายุ</label>
       <span class="spacer"></span>
-      <a class="btn" href="api/export/apikeys.csv" download>⬇ Export CSV</a>
+      <a class="btn" href="api/export/apikeys.csv" download>Export CSV</a>
       <button id="k-invalidate" class="danger admin-only" disabled>Invalidate ที่เลือก</button>
     </div>
     <div id="k-errors"></div>
@@ -82,10 +93,10 @@
   </section>
 </main>
 
-<dialog id="dlg">
+<dialog id="dlg" aria-labelledby="dlg-title">
   <form method="dialog" class="dlg-head">
     <h2 id="dlg-title"></h2>
-    <button value="close" aria-label="close">✕</button>
+    <button value="close" class="ghost close" aria-label="ปิด">✕</button>
   </form>
   <div id="dlg-body"></div>
 </dialog>

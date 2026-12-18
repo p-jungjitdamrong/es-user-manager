@@ -38,7 +38,17 @@ Security release: แนะนำให้ทุกคนที่ใช้ v0.1
 - ทดสอบกับ Elasticsearch **9.6.0** แล้ว (login, reset password, enable/disable, create/delete, copy role ที่มี
   `description` / `remote_indices`, API keys, CSV) และเพิ่ม 9.6.0 ใน `make integration`
 
+- **หน้าเว็บออกแบบใหม่ทั้งหมด** (ฟีเจอร์และ API เหมือนเดิม):
+  - ตาราง users / roles เป็น access matrix: ช่องลายขีด = ไม่มีใน cluster นั้น, ช่องเทา = cluster ติดต่อไม่ได้,
+    role ขีดฆ่า = account ถูก disable; หัวคอลัมน์มีแถบสีบอกสถานะ cluster
+  - สถานะ cluster ย้ายไปแถบซ้าย (บนมือถือเป็นแถบเลื่อนแนวนอน)
+  - รายละเอียด user / role และ wizard เปิดเป็น drawer ด้านขวา; ส่วนลบมีขอบแดงแยกชัด
+  - สีม่วงใช้กับสิ่งที่ถูก protect เท่านั้น; bulk action เป็นแถบลอยด้านล่าง
+  - เปิดแถวในตารางด้วยคีย์บอร์ด (Tab + Enter) ได้, รองรับ dark mode, จอมือถือ และ reduced motion
+  - ใช้ฟอนต์ในเครื่องเท่านั้น (CSP ไม่อนุญาตฟอนต์ภายนอก)
+
 ### Fixed
+- เปิดหน้าเว็บครั้งแรกขึ้นข้อความ "session หมดอายุ" ทั้งที่ยังไม่เคย login
 - ช่อง preview ของ Sync roles แสดง `[object HTMLSpanElement]` แทนรายการ role ที่จะเพิ่ม/ลบ
 
 ## [0.1.0] - 2026-12-18

@@ -17,7 +17,17 @@ function h(tag, attrs, ...kids) {
   for (const c of kids.flat(Infinity)) if (c != null && c !== false) el.append(c instanceof Node ? c : String(c));
   return el;
 }
-const chip = (t) => h('span', { class: 'chip' }, t);
+const chip = (t) => h('span', { class: 'tag' }, t);
+// a table row that opens a drawer: clickable and reachable by keyboard
+const goRow = (open, attrs = {}) => ({ ...attrs, class: 'go' + (attrs.class ? ' ' + attrs.class : ''), tabindex: 0, onclick: open,
+  onkeydown: (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); open(); } } });
+const clState = (c) => (!c.ok ? 'down' : c.read_only ? 'ro' : '');
+const clHead = (n) => { const c = clusterInfo(n);
+  return h('th', { class: 'clc ' + clState(c), scope: 'col' }, n, h('span', { class: 'st' }, !c.ok ? 'ติดต่อไม่ได้' : c.read_only ? 'read-only' : `ES ${c.version}`)); };
+// absent = the cluster answered and has no such user/role; unknown = the cluster is down
+const absentCell = (n) => (clusterInfo(n).ok
+  ? h('td', { class: 'absent', title: 'ไม่มีใน cluster นี้' }, h('span', { class: 'sr' }, 'ไม่มี'))
+  : h('td', { class: 'unknown', title: 'cluster ติดต่อไม่ได้' }, h('span', { class: 'sr' }, 'ไม่ทราบ')));
 const badge = (t, cls) => h('span', { class: 'badge ' + (cls || '') }, t);
 
 async function api(method, path, body) {
@@ -26,7 +36,7 @@ async function api(method, path, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await r.json().catch(() => ({}));
-  if (r.status === 401 && !path.startsWith('api/auth/')) { showLogin('session หมดอายุ กรุณา login ใหม่'); throw new Error('login required'); }
+  if (r.status === 401 && !path.startsWith('api/auth/')) { showLogin(state.me ? 'session หมดอายุ กรุณา login ใหม่' : ''); throw new Error('login required'); }
   if (!r.ok) throw new Error(data.error || r.statusText);
   return data;
 }
@@ -48,15 +58,15 @@ async function load() {
 }
 
 function renderClusters() {
-  $('#clusters').replaceChildren(...state.ov.clusters.map((c) => h('div', { class: 'cl' + (c.ok ? '' : ' down') },
-    h('b', {}, c.name, c.read_only ? badge('read-only', 'muted') : null),
+  $('#clusters').replaceChildren(...state.ov.clusters.map((c) => h('div', { class: 'cl ' + clState(c) },
+    h('div', { class: 'cl-name' }, c.name, c.read_only ? badge('read-only', 'muted') : null),
     c.ok
-      ? h('span', { class: 'muted' }, `ES ${c.version} · ${c.cluster_name} · ${c.user_count} users · ${c.role_count} roles`,
-          c.license ? badge(c.license, c.license === 'basic' ? 'muted' : 'ok') : null)
-      : h('div', { class: 'err' }, c.error,
-          /Security must be explicitly enabled/i.test(c.error || '')
-            ? h('div', {}, '→ cluster นี้ปิด security อยู่: ตั้ง xpack.security.enabled: true (+ TLS transport) ใน elasticsearch.yml แล้ว restart')
-            : null))));
+      ? [h('div', { class: 'cl-meta' }, h('span', { class: 'ver-es' }, `ES ${c.version}`), h('span', {}, c.cluster_name), c.license ? h('span', {}, c.license) : null),
+        h('div', { class: 'cl-count' }, h('span', {}, h('b', {}, c.user_count), 'users'), h('span', {}, h('b', {}, c.role_count), 'roles'))]
+      : [h('div', { class: 'cl-err' }, c.error),
+        /Security must be explicitly enabled/i.test(c.error || '')
+          ? h('div', { class: 'cl-fix' }, 'วิธีแก้: ตั้ง xpack.security.enabled: true (และ TLS transport) ใน elasticsearch.yml แล้ว restart')
+          : null])));
 }
 
 // ---------- users table ----------
@@ -68,8 +78,8 @@ state.sel = new Set();
 
 function userBadges(u) {
   return [u.reserved ? badge('reserved', 'muted') : null,
-    u.protected ? h('span', { class: 'badge muted', title: u.protected }, '🔒 protected') : null,
-    isSelf(u.username) ? badge('คุณ', 'ok') : null,
+    u.protected ? h('span', { class: 'badge lock', title: u.protected }, 'protected') : null,
+    isSelf(u.username) ? badge('คุณ', 'you') : null,
     u.roles_differ ? badge('roles differ', 'warn') : null];
 }
 
@@ -95,18 +105,19 @@ function renderUsers() {
     onchange: (e) => { visible.forEach((n) => (e.target.checked ? state.sel.add(n) : state.sel.delete(n))); renderUsers(); } });
   $('#u-table').replaceChildren(
     h('thead', {}, h('tr', {}, admin ? h('th', { class: 'sel' }, all) : null,
-      h('th', {}, `Username (${rows.length})`), h('th', {}, 'Clusters'), cls.map((c) => h('th', {}, c)))),
-    h('tbody', {}, rows.map((u) => h('tr', { onclick: () => openUser(u.username), class: state.sel.has(u.username) ? 'picked' : '' },
-      admin ? h('td', { class: 'sel', onclick: (e) => e.stopPropagation() }, changeable(u)
-        ? h('input', { type: 'checkbox', checked: state.sel.has(u.username),
+      h('th', {}, `Username (${rows.length})`), h('th', {}, 'มีใน'), cls.map(clHead))),
+    h('tbody', {}, rows.map((u) => h('tr', goRow(() => openUser(u.username), { class: state.sel.has(u.username) ? 'picked' : '' }),
+      admin ? h('td', { class: 'sel', onclick: (e) => e.stopPropagation(), onkeydown: (e) => e.stopPropagation() }, changeable(u)
+        ? h('input', { type: 'checkbox', checked: state.sel.has(u.username), 'aria-label': 'เลือก ' + u.username,
           onchange: (e) => { e.target.checked ? state.sel.add(u.username) : state.sel.delete(u.username); renderUsers(); } })
         : null) : null,
-      h('td', {}, h('b', {}, u.username), userBadges(u)),
-      h('td', {}, `${Object.keys(u.clusters).length}/${cls.length}`),
+      h('td', { class: 'name' }, h('b', {}, u.username), userBadges(u)),
+      h('td', { class: 'count' }, `${Object.keys(u.clusters).length} / ${cls.length}`),
       cls.map((c) => {
         const x = u.clusters[c];
-        if (!x) return h('td', { class: 'absent' }, '—');
-        return h('td', {}, x.enabled ? null : badge('disabled', 'bad'), x.roles.length ? x.roles.map(chip) : h('span', { class: 'muted' }, '(no roles)'));
+        if (!x) return absentCell(c);
+        return h('td', { class: 'cell' + (x.enabled ? '' : ' off') }, x.enabled ? null : badge('disabled', 'bad'),
+          x.roles.length ? x.roles.map(chip) : h('span', { class: 'muted' }, 'ไม่มี role'));
       })))));
   renderBulkBar();
 }
@@ -117,9 +128,9 @@ function renderBulkBar() {
   if (!n) return;
   const run = (action) => () => bulkUsers(action, [...state.sel]);
   $('#u-bulk').replaceChildren(h('b', {}, `เลือก ${n} users`),
-    h('button', { type: 'button', onclick: run('disable') }, '🚪 Disable ทุก cluster'),
+    h('button', { type: 'button', onclick: run('disable') }, 'Disable ทุก cluster'),
     h('button', { type: 'button', onclick: run('enable') }, 'Enable ทุก cluster'),
-    h('button', { type: 'button', class: 'danger', onclick: run('delete') }, '🗑 Delete ทุก cluster'),
+    h('button', { type: 'button', class: 'danger', onclick: run('delete') }, 'Delete ทุก cluster'),
     h('span', { class: 'spacer' }),
     h('button', { type: 'button', onclick: () => { state.sel.clear(); renderUsers(); } }, 'ล้างการเลือก'));
 }
@@ -143,7 +154,7 @@ async function bulkUsers(action, names) {
   const confirmInp = action === 'delete' ? h('input', { placeholder: `พิมพ์ DELETE ${todo.length} เพื่อยืนยัน` }) : null;
   openDialog(`Bulk ${label}`,
     h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'User'), h('th', {}, 'Clusters ที่จะทำ'))),
-      h('tbody', {}, todo.map((p) => h('tr', { style: 'cursor:default' }, h('td', {}, h('b', {}, p.name)), h('td', {}, p.clusters.map(chip)))))),
+      h('tbody', {}, todo.map((p) => h('tr', {}, h('td', { class: 'name' }, h('b', {}, p.name)), h('td', {}, p.clusters.map(chip)))))),
     skipped.length ? h('p', { class: 'muted' }, `ข้าม (ไม่มีอะไรต้องทำ): ${skipped.map((p) => p.name).join(', ')}`) : null,
     h('div', { class: 'row' }, confirmInp, go), out);
   go.addEventListener('click', async () => {
@@ -160,7 +171,7 @@ async function bulkUsers(action, names) {
       } catch (e) { line.replaceChildren(h('b', {}, p.name), h('span', { class: 'bad' }, ' ✘ ' + e.message)); }
     }
     state.sel.clear();
-    out.append(h('p', { class: 'muted' }, 'เสร็จแล้ว — ปิดหน้าต่างเพื่อโหลดข้อมูลใหม่'));
+    out.append(h('p', { class: 'muted' }, 'เสร็จแล้ว ปิดหน้าต่างนี้เพื่อโหลดข้อมูลใหม่'));
   });
 }
 
@@ -178,18 +189,18 @@ function renderRoles() {
       (c.indices || []).some((i) => i.names.some((n) => n.toLowerCase().includes(q))));
   });
   $('#r-table').replaceChildren(
-    h('thead', {}, h('tr', {}, h('th', {}, `Role (${rows.length})`), cls.map((c) => h('th', {}, c)))),
-    h('tbody', {}, rows.map((r) => h('tr', { onclick: () => openRole(r.name) },
-      h('td', {}, h('b', {}, r.name), r.reserved ? badge('reserved', 'muted') : null,
-        r.protected ? badge('🔒 protected', 'muted') : null,
+    h('thead', {}, h('tr', {}, h('th', {}, `Role (${rows.length})`), cls.map(clHead))),
+    h('tbody', {}, rows.map((r) => h('tr', goRow(() => openRole(r.name)),
+      h('td', { class: 'name' }, h('b', {}, r.name), r.reserved ? badge('reserved', 'muted') : null,
+        r.protected ? h('span', { class: 'badge lock', title: r.protected_reason || '' }, 'protected') : null,
         r.definition_differ ? badge('definition differs', 'warn') : null),
       cls.map((c) => {
         const x = r.clusters[c];
-        if (!x) return h('td', { class: 'absent' }, '—');
+        if (!x) return absentCell(c);
         const idx = (x.indices || []).flatMap((i) => i.names);
-        return h('td', {}, badge(`${x.users.length} users`, 'ok'),
+        return h('td', { class: 'cell' }, h('span', { class: 'muted' }, `${x.users.length} users`),
           x.disabled ? badge('disabled by license' + (x.unlicensed_features ? ': ' + x.unlicensed_features.join(',') : ''), 'bad') : null,
-          h('div', { class: 'muted' }, idx.slice(0, 4).join(', ') + (idx.length > 4 ? ` +${idx.length - 4}` : '')));
+          idx.length ? h('div', { class: 'idx' }, idx.slice(0, 4).join(', ') + (idx.length > 4 ? ` +${idx.length - 4}` : '')) : null);
       })))));
 }
 
@@ -219,8 +230,8 @@ function renderKeys() {
   const want = $('#k-status').value, noExp = $('#k-noexp').checked;
   const admin = state.me.admin;
   $('#k-errors').replaceChildren(...clusters.filter((c) => c.error).map((c) =>
-    h('div', { class: 'note bad' }, `${c.cluster}: อ่าน API keys ไม่ได้ — ${c.error}`,
-      /api keys are not enabled/i.test(c.error) ? h('div', {}, '→ ES 7.x ปิด API key ไว้เมื่อ HTTP ไม่ได้เปิด TLS: เปิด xpack.security.http.ssl.enabled: true (แนะนำ) หรือตั้ง xpack.security.authc.api_key.enabled: true') : null)));
+    h('div', { class: 'note bad' }, `${c.cluster}: อ่าน API keys ไม่ได้ (${c.error})`,
+      /api keys are not enabled/i.test(c.error) ? h('div', { class: 'fix' }, 'วิธีแก้: ES 7.x ปิด API key ไว้เมื่อ HTTP ไม่ได้เปิด TLS: เปิด xpack.security.http.ssl.enabled: true (แนะนำ) หรือตั้ง xpack.security.authc.api_key.enabled: true') : null)));
   const rows = [];
   for (const c of clusters) for (const k of c.keys) {
     const st = keyStatus(k, now);
@@ -238,14 +249,14 @@ function renderKeys() {
   $('#k-table').replaceChildren(
     h('thead', {}, h('tr', {}, admin ? h('th', { class: 'sel' }) : null,
       ['Name', 'Owner', 'Cluster', 'Created', 'Expires', 'Status', 'ID'].map((t) => h('th', {}, t)))),
-    h('tbody', {}, rows.map((r) => h('tr', { style: 'cursor:default', class: state.ksel.has(keyOf(r)) ? 'picked' : '' },
-      admin ? h('td', { class: 'sel' }, r.st === 'active' && !r.prot ? h('input', { type: 'checkbox', checked: state.ksel.has(keyOf(r)),
+    h('tbody', {}, rows.map((r) => h('tr', { class: state.ksel.has(keyOf(r)) ? 'picked' : '' },
+      admin ? h('td', { class: 'sel' }, r.st === 'active' && !r.prot ? h('input', { type: 'checkbox', checked: state.ksel.has(keyOf(r)), 'aria-label': 'เลือก key ' + (r.k.name || r.k.id),
         onchange: (e) => { e.target.checked ? state.ksel.add(keyOf(r)) : state.ksel.delete(keyOf(r)); renderKeys(); } }) : null) : null,
-      h('td', {}, h('b', {}, r.k.name || '(no name)'), r.prot ? h('span', { class: 'badge muted', title: 'key ของ tool นี้เอง หรือของ protected user' }, '🔒') : null),
-      h('td', {}, r.k.username, h('div', { class: 'muted' }, r.k.realm)),
-      h('td', {}, r.c),
-      h('td', {}, fmtDate(r.k.creation)),
-      h('td', {}, r.k.expiration ? [fmtDate(r.k.expiration), r.st === 'active' && r.k.expiration < soon ? badge('ใกล้หมดอายุ', 'warn') : null]
+      h('td', { class: 'name' }, h('b', {}, r.k.name || '(no name)'), r.prot ? h('span', { class: 'badge lock', title: 'key ของ tool นี้เอง หรือของ protected user' }, 'protected') : null),
+      h('td', {}, h('span', { class: 'mono' }, r.k.username), h('div', { class: 'muted' }, r.k.realm)),
+      h('td', { class: 'nw' }, r.c),
+      h('td', { class: 'nw' }, fmtDate(r.k.creation)),
+      h('td', { class: 'nw' }, r.k.expiration ? [fmtDate(r.k.expiration), r.st === 'active' && r.k.expiration < soon ? badge('ใกล้หมดอายุ', 'warn') : null]
         : badge('ไม่มีวันหมดอายุ', 'warn')),
       h('td', {}, badge(r.st, r.st === 'active' ? 'ok' : 'muted')),
       h('td', { class: 'mono muted' }, r.k.id)))));
@@ -256,7 +267,7 @@ async function invalidateSelected() {
   const byCluster = {};
   for (const id of state.ksel) { const [c, k] = [id.slice(0, id.indexOf('/')), id.slice(id.indexOf('/') + 1)]; (byCluster[c] ||= []).push(k); }
   const n = state.ksel.size;
-  if (prompt(`Invalidate ${n} API keys — ระบบที่ใช้ key เหล่านี้จะเรียก ES ไม่ได้ทันที และย้อนกลับไม่ได้\nพิมพ์ INVALIDATE ${n} เพื่อยืนยัน`) !== `INVALIDATE ${n}`) return;
+  if (prompt(`Invalidate ${n} API keys: ระบบที่ใช้ key เหล่านี้จะเรียก ES ไม่ได้ทันที และย้อนกลับไม่ได้\nพิมพ์ INVALIDATE ${n} เพื่อยืนยัน`) !== `INVALIDATE ${n}`) return;
   const results = [];
   for (const [cluster, ids] of Object.entries(byCluster)) {
     try { results.push(...(await api('POST', 'api/apikeys/invalidate', { cluster, ids })).results); }
@@ -271,6 +282,7 @@ async function invalidateSelected() {
 
 function openDialog(title, ...body) {
   $('#dlg').classList.remove('narrow');
+  $('#dlg').querySelector('.dlg-head').hidden = false;
   $('#dlg-title').textContent = title;
   $('#dlg-body').replaceChildren(...body);
   if (!$('#dlg').open) $('#dlg').showModal();
@@ -283,14 +295,14 @@ function clusterPicker(names, checkedFn) {
     if (!writable(n)) cb.checked = false;
     return { n, cb, el: h('label', { title: writable(n) ? '' : 'cluster down / read-only' }, cb, n) };
   });
-  const el = h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Clusters:'), boxes.map((b) => b.el));
+  const el = h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Clusters'), boxes.map((b) => b.el));
   return { el, selected: () => boxes.filter((b) => b.cb.checked).map((b) => b.n) };
 }
 
 function resultsView(res, extra) {
   return h('div', { class: 'results' }, res.map((r) => h('div', {},
     r.ok ? h('span', { class: 'ok' }, '✔ ') : h('span', { class: 'bad' }, '✘ '),
-    h('b', {}, r.cluster), r.ok ? ' สำเร็จ' : ' — ' + r.error, extra ? extra(r) : null)));
+    h('b', {}, r.cluster), r.ok ? ' สำเร็จ' : ': ' + r.error, extra ? extra(r) : null)));
 }
 
 async function act(target, fn, extra) {
@@ -355,7 +367,7 @@ function passwordSection(allowPerCluster = true, username = '') {
     valid: () => gen.checked || hints.ok() };
 }
 
-const pwExtra = (r) => r.password ? [' → ', h('span', { class: 'pw' }, r.password),
+const pwExtra = (r) => r.password ? [' password ', h('span', { class: 'pw' }, r.password),
   ' ', h('button', { type: 'button', onclick: (e) => { navigator.clipboard.writeText(r.password); e.target.textContent = 'copied'; } }, 'copy')] : null;
 
 // ---------- user dialog ----------
@@ -371,8 +383,8 @@ function openUser(name) {
   const absent = clusterNames().filter((c) => !u.clusters[c]);
   const body = [];
 
-  if (locked) body.push(h('div', { class: 'note' }, `🔒 user นี้ถูก protect (${u.protected}) — ดูได้อย่างเดียว ทุกการแก้ไขต้องทำตรงที่ Elasticsearch`));
-  else if (self && admin) body.push(h('div', { class: 'note' }, 'นี่คือบัญชีที่คุณใช้ login อยู่ — reset password ได้ แต่แก้ roles / disable / ลบ ตัวเองไม่ได้ (กันล็อกตัวเองออกและกันยกสิทธิ์ตัวเอง)'));
+  if (locked) body.push(h('div', { class: 'note lock' }, `user นี้ถูก protect (${u.protected}) ดูได้อย่างเดียว ถ้าจะแก้ไขต้องทำที่ Elasticsearch โดยตรง`));
+  else if (self && admin) body.push(h('div', { class: 'note' }, 'นี่คือบัญชีที่คุณใช้ login อยู่ reset password ได้ แต่แก้ roles, disable หรือลบตัวเองไม่ได้ (กันล็อกตัวเองออกและกันยกสิทธิ์ตัวเอง)'));
 
   body.push(h('table', {},
     h('thead', {}, h('tr', {}, ['Cluster', 'Status', 'Roles', 'Full name', 'Email', canChange ? '' : null].filter((x) => x !== null).map((t) => h('th', {}, t)))),
@@ -381,13 +393,13 @@ function openUser(name) {
       const out = h('span');
       const [inp, dl] = rolesInput(x.roles, c);
       const canEdit = canChange && writable(c);
-      return h('tr', { style: 'cursor:default' },
-        h('td', {}, h('b', {}, c)),
+      return h('tr', {},
+        h('td', { class: 'nw' }, h('b', {}, c)),
         h('td', {}, x.enabled ? badge('enabled', 'ok') : badge('disabled', 'bad'),
           canEdit ? h('div', {}, h('button', { type: 'button', onclick: () => act(out, () =>
             api('POST', `api/users/${enc(name)}/${x.enabled ? 'disable' : 'enable'}`, { clusters: [c] })) }, x.enabled ? 'Disable' : 'Enable')) : null),
         h('td', {}, canEdit ? [inp, dl] : x.roles.map(chip)),
-        h('td', {}, x.full_name || ''), h('td', {}, x.email || ''),
+        h('td', {}, x.full_name || ''), h('td', { class: 'mono' }, x.email || ''),
         canChange ? h('td', {}, canEdit ? h('button', { type: 'button', onclick: () => act(out, () =>
           api('PUT', `api/users/${enc(name)}`, { clusters: [c], roles: parseRoles(inp.value), full_name: x.full_name || '', email: x.email || '', enabled: x.enabled,
             metadata: { [c]: x.metadata || {} } })) }, 'Save roles') : null, out) : null);
@@ -397,13 +409,13 @@ function openUser(name) {
     const pick = clusterPicker(present);
     const pw = passwordSection(true, name);
     const out = h('div');
-    body.push(h('div', { class: 'box' }, h('h3', {}, '🔑 Reset password'), pick.el, pw.el,
+    body.push(h('div', { class: 'box' }, h('h3', {}, 'Reset password'), pick.el, pw.el,
       h('button', { type: 'button', class: 'primary', onclick: () => {
         if (!pw.valid()) return alert('password ยังไม่ผ่าน policy');
         if (!confirm(`Reset password ของ ${name} บน ${pick.selected().join(', ')} ?`)) return;
         act(out, () => api('POST', `api/users/${enc(name)}/password`, { clusters: pick.selected(), ...pw.value() }), pwExtra);
       } }, 'Reset password'), out,
-      h('div', { class: 'muted' }, 'password ที่ generate จะแสดงครั้งเดียว — ระบบไม่เก็บไว้ที่ไหนเลย')));
+      h('p', { class: 'muted' }, 'password ที่ generate จะแสดงครั้งเดียว ระบบไม่เก็บไว้ที่ไหน')));
   }
 
   if (canChange) {
@@ -411,8 +423,8 @@ function openUser(name) {
     const live = present.filter((c) => writable(c) && u.clusters[c].enabled);
     const dead = present.filter((c) => writable(c) && !u.clusters[c].enabled);
     const out = h('div');
-    body.push(h('div', { class: 'box' }, h('h3', {}, '🚪 Offboarding'),
-      h('p', { class: 'muted' }, 'ใช้ตอนพนักงานลาออก / ย้ายทีม / vendor หมดสัญญา — disable ก่อน (ย้อนกลับได้) แล้วค่อยลบภายหลังตามรอบ review'),
+    body.push(h('div', { class: 'box' }, h('h3', {}, 'Offboarding'),
+      h('p', { class: 'muted' }, 'ใช้ตอนพนักงานลาออก ย้ายทีม หรือ vendor หมดสัญญา: disable ก่อน (ย้อนกลับได้) แล้วค่อยลบตามรอบ review'),
       h('div', { class: 'row' },
         h('button', { type: 'button', class: 'danger', disabled: !live.length, onclick: async () => {
           if (!confirm(`Disable ${name} บน ${live.join(', ')} ?`)) return;
@@ -430,8 +442,8 @@ function openUser(name) {
     const [inp, dl] = rolesInput(u.clusters[src].roles);
     const pw2 = passwordSection(false, name);
     const out2 = h('div');
-    body.push(h('div', { class: 'box' }, h('h3', {}, '➕ เพิ่ม user นี้ไปยัง cluster อื่น'), pick2.el,
-      h('div', { class: 'row' }, 'Roles:', inp, dl, h('span', { class: 'muted' }, `(copy จาก ${src})`)), pw2.el,
+    body.push(h('div', { class: 'box' }, h('h3', {}, 'เพิ่ม user นี้ไปยัง cluster อื่น'), pick2.el,
+      h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Roles'), inp, dl, h('span', { class: 'muted' }, `(copy จาก ${src})`)), pw2.el,
       h('button', { type: 'button', class: 'primary', onclick: async () => {
         if (!pw2.valid()) return alert('password ยังไม่ผ่าน policy');
         const p = pw2.value();
@@ -446,7 +458,7 @@ function openUser(name) {
   if (canChange) {
     const pick3 = clusterPicker(present, () => false);
     const out3 = h('div');
-    body.push(h('div', { class: 'box' }, h('h3', {}, '🗑 ลบ user'), pick3.el,
+    body.push(h('div', { class: 'box danger-zone' }, h('h3', {}, 'ลบ user'), pick3.el,
       h('button', { type: 'button', class: 'danger', onclick: async () => {
         const sel = pick3.selected();
         if (!sel.length) return alert('เลือก cluster ก่อน');
@@ -475,7 +487,7 @@ function syncRolesBox(u) {
     });
     const changes = plan.filter((p) => p.ok && (p.add.length || p.del.length));
     apply.disabled = !changes.length;
-    preview.replaceChildren(h('table', {}, h('tbody', {}, plan.map((p) => h('tr', { style: 'cursor:default' },
+    preview.replaceChildren(h('table', {}, h('tbody', {}, plan.map((p) => h('tr', {},
       h('td', {}, h('b', {}, p.c)),
       h('td', {}, !p.ok ? badge('ทำไม่ได้: cluster down / read-only', 'muted')
         : !p.add.length && !p.del.length ? h('span', { class: 'muted' }, 'ตรงกันแล้ว')
@@ -500,7 +512,7 @@ function syncRolesBox(u) {
     out.replaceChildren(resultsView(results));
   });
   draw();
-  return h('div', { class: 'box' }, h('h3', {}, '🔄 Sync roles ข้าม cluster'),
+  return h('div', { class: 'box' }, h('h3', {}, 'Sync roles ข้าม cluster'),
     h('div', { class: 'row' }, 'ใช้ roles จาก', src, 'เป็นต้นแบบ'), preview, apply, out);
 }
 
@@ -535,9 +547,9 @@ function openCreateUser() {
       await submit(nav, err);
     };
     const nav = h('div', { class: 'wz-nav' },
-      st.step > 0 ? h('button', { type: 'button', onclick: () => { st.step--; render(); } }, '← ย้อนกลับ') : h('span'),
+      st.step > 0 ? h('button', { type: 'button', onclick: () => { st.step--; render(); } }, 'ย้อนกลับ') : h('span'),
       h('span', { class: 'muted' }, `ขั้นที่ ${st.step + 1} / ${steps.length}`),
-      h('button', { type: 'submit', class: 'primary' }, st.step < 3 ? 'ถัดไป →' : 'Create user'));
+      h('button', { type: 'submit', class: 'primary' }, st.step < 3 ? 'ถัดไป' : 'Create user'));
     const form = h('form', { class: 'wz', onsubmit: (e) => { e.preventDefault(); next(); } }, stepper, h('div', { class: 'wz-body' }, content), err, nav);
     openDialog('Create user', form);
     $('#dlg').classList.add('narrow');
@@ -552,7 +564,7 @@ function openCreateUser() {
     const info = h('div', { class: 'muted' });
     const hint = () => {
       const ex = existsIn(st.name);
-      info.replaceChildren(ex.length ? h('span', { class: 'warn-text' }, `มี user นี้อยู่แล้วใน ${ex.join(', ')} — cluster เหล่านั้นจะเลือกไม่ได้ในขั้นถัดไป (แก้ไขผ่านหน้า user แทน)`) : '');
+      info.replaceChildren(ex.length ? h('span', { class: 'warn-text' }, `มี user นี้อยู่แล้วใน ${ex.join(', ')} cluster เหล่านั้นจะเลือกไม่ได้ในขั้นถัดไป (แก้ไขผ่านหน้า user แทน)`) : '');
     };
     hint();
     return [h('div', { class: 'wz-fields' },
@@ -578,7 +590,7 @@ function openCreateUser() {
       const cb = h('input', { type: 'checkbox', disabled: !!reason, checked: !reason && st.clusters.includes(n),
         onchange: (e) => { st.clusters = e.target.checked ? [...st.clusters, n] : st.clusters.filter((x) => x !== n); } });
       return h('label', { class: 'opt' + (reason ? ' off' : '') }, cb,
-        h('span', {}, h('b', {}, n), h('span', { class: 'muted' }, c.ok ? ` ES ${c.version} · ${c.license || ''}` : '')),
+        h('span', { class: 'grow' }, h('b', {}, n), h('div', { class: 'muted' }, c.ok ? `ES ${c.version}` + (c.license ? `, license ${c.license}` : '') : '')),
         reason ? badge(reason, 'muted') : null);
     });
     return [h('div', {}, h('p', { class: 'muted' }, `สร้าง "${st.name}" ที่ cluster ไหนบ้าง`), h('div', { class: 'opts' }, opts)),
@@ -602,11 +614,11 @@ function openCreateUser() {
           const src = r.clusters[st.clusters.find((c) => r.clusters[c])];
           const idx = (src.indices || []).flatMap((i) => i.names);
           const prot = !!r.grant_blocked;
-          return h('label', { class: 'opt' + (prot ? ' off' : ''), title: prot ? `มอบ role นี้ไม่ได้ (${r.protected_reason || 'protected'}) — ให้ superuser มอบ หรือมอบที่ Elasticsearch โดยตรง` : '' },
+          return h('label', { class: 'opt' + (prot ? ' off' : ''), title: prot ? `มอบ role นี้ไม่ได้ (${r.protected_reason || 'protected'}) ให้ superuser มอบ หรือมอบที่ Elasticsearch โดยตรง` : '' },
             h('input', { type: 'checkbox', disabled: prot, checked: st.roles.has(r.name), onchange: (e) => { e.target.checked ? st.roles.add(r.name) : st.roles.delete(r.name); upd(); } }),
             h('span', { class: 'grow' }, h('b', {}, r.name), r.reserved ? badge('built-in', 'muted') : null,
-              h('div', { class: 'muted' }, idx.length ? idx.slice(0, 4).join(', ') + (idx.length > 4 ? ` +${idx.length - 4}` : '') : (src.cluster || []).join(', '))),
-            prot ? badge('🔒 protected', 'muted') : null,
+              h('div', { class: 'muted mono' }, idx.length ? idx.slice(0, 4).join(', ') + (idx.length > 4 ? ` +${idx.length - 4}` : '') : (src.cluster || []).join(', '))),
+            prot ? badge('protected', 'lock') : null,
             missing.length ? badge('ไม่มีใน ' + missing.join(', '), 'warn') : null,
             disabledIn.length ? badge('disabled by license', 'bad') : null);
         }));
@@ -637,7 +649,7 @@ function openCreateUser() {
     for (const r of st.roles) {
       const rv = state.ov.roles.find((x) => x.name === r);
       const miss = st.clusters.filter((c) => !rv.clusters[c]);
-      if (miss.length) warn.push(`role ${r} ไม่มีใน ${miss.join(', ')} — user จะไม่ได้สิทธิ์จาก role นี้ใน cluster นั้น`);
+      if (miss.length) warn.push(`role ${r} ไม่มีใน ${miss.join(', ')} user จะไม่ได้สิทธิ์จาก role นี้ใน cluster นั้น`);
     }
     const row = (k, v) => [h('div', { class: 'muted' }, k), h('div', {}, v)];
     return [h('div', {},
@@ -659,7 +671,7 @@ function openCreateUser() {
       roles: [...st.roles], full_name: st.full, email: st.email, password }),
       st.pwMode === 'generate' ? (r) => pwExtra({ ...r, password: r.ok ? password : '' }) : null);
     if (!data) { nav.querySelectorAll('button').forEach((b) => { b.disabled = false; }); return; }
-    nav.replaceChildren(h('span', { class: 'muted' }, st.pwMode === 'generate' ? 'copy password ก่อนปิด — จะไม่แสดงอีก' : ''),
+    nav.replaceChildren(h('span', { class: 'muted' }, st.pwMode === 'generate' ? 'copy password ก่อนปิด ระบบจะไม่แสดงอีก' : ''),
       h('button', { type: 'button', class: 'primary', onclick: () => $('#dlg').close() }, 'เสร็จ'));
   }
 
@@ -674,17 +686,17 @@ function openRole(name) {
   const admin = state.me.admin && !r.reserved && !r.protected;
   const present = Object.keys(r.clusters);
   const body = [];
-  if (r.protected) body.push(h('div', { class: 'note' }, `🔒 role นี้ถูก protect (${r.protected_reason || 'protected'}) — แก้/ลบ role นี้จากเครื่องมือนี้ไม่ได้` +
-    (r.grant_blocked ? ' และมอบให้ user ที่ยังไม่มีไม่ได้' : '') + (state.me.super ? '' : ' · superuser ทำได้')));
+  if (r.protected) body.push(h('div', { class: 'note lock' }, `role นี้ถูก protect (${r.protected_reason || 'protected'}) แก้หรือลบ role นี้จากเครื่องมือนี้ไม่ได้` +
+    (r.grant_blocked ? ' และมอบให้ user ที่ยังไม่มีไม่ได้' : '') + (state.me.super ? '' : ' (superuser ทำได้)')));
   if (present.length > 1) body.push(roleDiffBox(r));
 
   for (const c of present) {
     const x = r.clusters[c];
     body.push(h('div', { class: 'box' }, h('h3', {}, c),
-      x.disabled ? h('div', { class: 'err' }, `⚠ ES ไม่ใช้ role นี้ใน cluster นี้ เพราะ license ปัจจุบันไม่รองรับ: ${(x.unlicensed_features || []).join(', ')} — user ที่ถือ role นี้จะไม่ได้สิทธิ์จาก role นี้เลย (มักเกิดเมื่อ role ถูกสร้างตอนเป็น trial/platinum แล้ว license กลับเป็น basic)`) : null,
+      x.disabled ? h('div', { class: 'err' }, `ES ไม่ใช้ role นี้ใน cluster นี้ เพราะ license ปัจจุบันไม่รองรับ ${(x.unlicensed_features || []).join(', ')} user ที่ถือ role นี้จะไม่ได้สิทธิ์จาก role นี้เลย (มักเกิดเมื่อ role ถูกสร้างตอนเป็น trial/platinum แล้ว license กลับเป็น basic)`) : null,
       h('div', { class: 'grid2' },
         'Cluster privs', h('div', {}, (x.cluster || []).map(chip)),
-        'Indices', h('div', {}, (x.indices || []).map((i) => h('div', {}, i.names.map(chip), ' → ', h('span', { class: 'muted' }, i.privileges.join(', '))))),
+        'Indices', h('div', {}, (x.indices || []).length ? x.indices.map((i) => h('div', { class: 'priv' }, h('span', {}, i.names.map(chip)), h('span', { class: 'on' }, i.privileges.join(', ')))) : h('span', { class: 'muted' }, 'ไม่มี')),
         `Users (${x.users.length})`, h('div', {}, x.users.map(chip))),
       h('details', {}, h('summary', { class: 'muted' }, 'JSON definition'), h('pre', {}, JSON.stringify(x.definition, null, 2)))));
   }
@@ -696,7 +708,7 @@ function openRole(name) {
     const ta = h('textarea', { rows: 14, value: JSON.stringify(def, null, 2) });
     const pick = clusterPicker(clusterNames(), (n) => n === src);
     const out = h('div');
-    body.push(h('div', { class: 'box' }, h('h3', {}, `✏️ แก้ไข / copy role ไป cluster อื่น (ตั้งต้นจาก ${src})`), ta, pick.el,
+    body.push(h('div', { class: 'box' }, h('h3', {}, `แก้ไข หรือ copy role ไป cluster อื่น (ตั้งต้นจาก ${src})`), ta, pick.el,
       h('button', { type: 'button', class: 'primary', onclick: async () => {
         let d; try { d = JSON.parse(ta.value); } catch (e) { return alert('JSON ไม่ถูกต้อง: ' + e.message); }
         if (!confirm(`Apply role ${name} ไปที่ ${pick.selected().join(', ')} ?`)) return;
@@ -705,7 +717,7 @@ function openRole(name) {
 
     const pick2 = clusterPicker(present, () => false);
     const out2 = h('div');
-    body.push(h('div', { class: 'box' }, h('h3', {}, '🗑 ลบ role'), pick2.el,
+    body.push(h('div', { class: 'box danger-zone' }, h('h3', {}, 'ลบ role'), pick2.el,
       h('button', { type: 'button', class: 'danger', onclick: async () => {
         const sel = pick2.selected();
         if (!sel.length) return alert('เลือก cluster ก่อน');
@@ -758,13 +770,13 @@ function roleDiffBox(r) {
     const tb = JSON.stringify(canon(r.clusters[B.value].definition), null, 2).split('\n');
     const d = lineDiff(ta, tb);
     const same = d.every(([k]) => k === ' ');
-    view.replaceChildren(...(same ? [h('span', { class: 'muted' }, 'เหมือนกันทุกบรรทัด ✓')]
+    view.replaceChildren(...(same ? [h('span', { class: 'muted' }, 'เหมือนกันทุกบรรทัด')]
       : d.map(([k, line]) => h('div', { class: k === '+' ? 'add' : k === '-' ? 'del' : '' }, k + ' ' + line))));
   };
   A.addEventListener('change', draw); B.addEventListener('change', draw);
   draw();
   return h('details', { class: 'box', open: r.definition_differ },
-    h('summary', {}, h('b', {}, '🔍 เทียบ definition ข้าม cluster'), r.definition_differ ? badge('ต่างกัน', 'warn') : badge('เหมือนกัน', 'ok')),
+    h('summary', {}, h('b', {}, 'เทียบ definition ข้าม cluster'), r.definition_differ ? badge('ต่างกัน', 'warn') : badge('เหมือนกัน', 'ok')),
     h('div', { class: 'row' }, h('span', { class: 'del-text' }, '− '), A, ' เทียบกับ ', h('span', { class: 'add-text' }, '+ '), B), view);
 }
 
@@ -778,18 +790,18 @@ function openCreateRole() {
   }, null, 2) });
   const pick = clusterPicker(clusterNames(), () => false);
   const out = h('div');
-  openDialog('Create role', h('div', { class: 'grid2' }, 'Role name', name), h('h3', {}, 'Definition (JSON)'), ta, pick.el,
+  openDialog('Create role', h('div', { class: 'box' }, h('div', { class: 'grid2' }, 'Role name', name), h('h3', { style: 'margin-top:16px' }, 'Definition (JSON)'), ta, pick.el,
     h('button', { type: 'button', class: 'primary', onclick: async () => {
       if (!name.value.trim()) return alert('ใส่ชื่อ role');
       let d; try { d = JSON.parse(ta.value); } catch (e) { return alert('JSON ไม่ถูกต้อง: ' + e.message); }
       if (await act(out, () => api('PUT', `api/roles/${enc(name.value.trim())}`, { clusters: pick.selected(), definition: d }))) load();
-    } }, 'Create'), out);
+    } }, 'Create'), out));
 }
 
 // ---------- wiring ----------
 
 document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
-  document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('active', x === b));
+  document.querySelectorAll('.tabs button').forEach((x) => { x.classList.toggle('active', x === b); x.setAttribute('aria-selected', x === b); });
   for (const t of ['users', 'roles', 'apikeys']) $('#tab-' + t).hidden = b.dataset.tab !== t;
   if (b.dataset.tab === 'apikeys' && !state.keys) loadKeys();
 }));
@@ -812,7 +824,7 @@ async function showLogin(msg) {
   try {
     const info = await api('GET', 'api/auth/info');
     const parts = [];
-    if (info.cluster) parts.push(`ใช้ Elasticsearch user ของ cluster "${info.cluster}" — ต้องมี role ${[...info.admin_roles, ...(info.viewer_roles || [])].join(' / ')}`);
+    if (info.cluster) parts.push(`ใช้ Elasticsearch user ของ cluster "${info.cluster}" ที่มี role ${[...info.admin_roles, ...(info.viewer_roles || [])].join(' / ')}`);
     if (info.local_users) parts.push('หรือ local break-glass account');
     $('#login-hint').textContent = parts.join(' ');
   } catch (_) { /* ignore */ }
@@ -839,7 +851,9 @@ async function start() {
   try { state.me = await api('GET', 'api/me'); } catch (_) { return; }
   $('#login').hidden = true;
   $('#app').hidden = false;
-  $('#me').textContent = `${state.me.username} (${state.me.super ? 'superuser' : state.me.admin ? 'admin' : 'viewer'}${state.me.realm ? ' · ' + state.me.realm : ''})`;
+  const lvl = state.me.super ? 'superuser' : state.me.admin ? 'admin' : 'viewer';
+  $('#me').replaceChildren(h('span', { class: 'who', title: state.me.realm ? 'realm: ' + state.me.realm : '' }, state.me.username),
+    h('span', { class: 'lvl ' + (state.me.super ? 'super' : state.me.admin ? 'admin' : '') }, lvl));
   $('#logout').hidden = state.me.open;
   $('#ver').textContent = state.me.version || '';
   document.body.classList.toggle('is-admin', state.me.admin);
