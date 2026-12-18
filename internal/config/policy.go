@@ -104,4 +104,26 @@ type Protection struct {
 	// Roles: cannot be granted to a user who does not already hold it, and
 	// the role itself cannot be edited or deleted. Default [superuser].
 	Roles []string `yaml:"roles"`
+	// DangerousClusterPrivileges: a role with any of these (or with run_as, or
+	// access to restricted / .security indices) is "privileged". Operators who
+	// are not superuser cannot create, edit, delete or grant privileged roles,
+	// nor change users who hold one. The tool's own service account needs
+	// manage_security, so without this an esum admin could make themselves
+	// superuser through it. Default: DefaultDangerousClusterPrivileges.
+	DangerousClusterPrivileges []string `yaml:"dangerous_cluster_privileges"`
+}
+
+// DefaultDangerousClusterPrivileges are cluster privileges that let a holder
+// manage security or act as other users, i.e. become superuser-equivalent.
+var DefaultDangerousClusterPrivileges = []string{
+	"all", "manage_security", "manage_api_key", "manage_service_account", "manage_token",
+	"grant_api_key", "manage_saml", "manage_oidc", "manage_user_profile",
+}
+
+// Dangerous returns the configured list, or the default when unset.
+func (p Protection) Dangerous() []string {
+	if p.DangerousClusterPrivileges == nil {
+		return DefaultDangerousClusterPrivileges
+	}
+	return p.DangerousClusterPrivileges
 }

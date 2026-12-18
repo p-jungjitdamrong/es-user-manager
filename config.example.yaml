@@ -18,6 +18,17 @@ password_policy:
 protection:
   users: [elastic]
   roles: [superuser]
+  # role ที่มีสิทธิ์เหล่านี้ (หรือมี run_as / เข้าถึง .security* / allow_restricted_indices) ถือเป็น "privileged"
+  # admin ที่ไม่ใช่ superuser: สร้าง/แก้/ลบ/มอบ role แบบนี้ไม่ได้ และแก้ user ที่ถือ role แบบนี้ไม่ได้
+  # (รวมถึง user ที่ถือ admin_roles) — กันการใช้ service account ของเครื่องมือยกสิทธิ์ตัวเองเป็น superuser
+  # ไม่ใส่ = ใช้ค่าเริ่มต้นนี้
+  # dangerous_cluster_privileges: [all, manage_security, manage_api_key, manage_service_account,
+  #   manage_token, grant_api_key, manage_saml, manage_oidc, manage_user_profile]
+
+# reverse proxy ที่อยู่หน้า esum — เชื่อ X-Forwarded-For เฉพาะ request ที่มาจาก address เหล่านี้
+# ใช้เป็น IP ของผู้ใช้ใน audit log และ rate limit ตอน login
+# Istio sidecar: 127.0.0.0/8 (traffic ขาเข้ามาจาก 127.0.0.6) · nginx/ingress: CIDR ของ pod ingress
+trusted_proxies: []
 
 # การ login เข้าเว็บ: ใช้ Elasticsearch user ของ cluster ที่กำหนด (auth.cluster)
 # ระบบเรียก GET /_security/_authenticate ด้วย username/password ที่กรอก

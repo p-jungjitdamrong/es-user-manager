@@ -1,0 +1,56 @@
+# esum behind an Istio ingress gateway at https://tools.nonprod.example/esum/
+# Adjust host, gateway name/namespace and the gateway service account.
+# Also set in config.yaml:   trusted_proxies: ["127.0.0.0/8"]
+# and give the gateway the real client IP (meshConfig gatewayTopology.numTrustedProxies,
+# or externalTrafficPolicy: Local on the gateway Service).
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: es-user-manager, namespace: esum }
+spec:
+  parentRefs: [{ name: shared-gateway, namespace: istio-ingress }]
+  hostnames: [tools.nonprod.example]
+  rules:
+    # /esum without the trailing slash would break the UI's relative paths
+    - matches: [{ path: { type: Exact, value: /esum } }]
+      filters:
+        - type: RequestRedirect
+          requestRedirect: { path: { type: ReplaceFullPath, replaceFullPath: /esum/ }, statusCode: 301 }
+    - matches: [{ path: { type: PathPrefix, value: /esum } }]
+      filters:
+        - type: URLRewrite                       # /esum/api/me → /api/me
+          urlRewrite: { path: { type: ReplacePrefixMatch, replacePrefixMatch: / } }
+        - type: RequestHeaderModifier            # set, not add: overrides a client-sent value
+          requestHeaderModifier:
+            set: [{ name: X-Forwarded-Prefix, value: /esum }]
+      backendRefs: [{ name: es-user-manager, port: 80 }]
+---
+# Only the ingress gateway may call esum, over mTLS: nobody inside the cluster
+# can bypass the gateway and send their own X-Forwarded-* headers.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata: { name: strict, namespace: esum }
+spec:
+  selector: { matchLabels: { app: es-user-manager } }
+  mtls: { mode: STRICT }
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: esum-from-gateway-only, namespace: esum }
+spec:
+  selector: { matchLabels: { app: es-user-manager } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["cluster.local/ns/istio-ingress/sa/istio-ingressgateway"] } }]
+---
+# Elasticsearch outside the mesh (needed with outboundTrafficPolicy REGISTRY_ONLY).
+# esum does TLS to Elasticsearch itself (ca_file): protocol TLS = passthrough.
+# Do not add a DestinationRule with tls SIMPLE/ISTIO_MUTUAL for these hosts.
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata: { name: elasticsearch-nonprod, namespace: esum }
+spec:
+  hosts: [es-dev.nonprod.example, es-sit.nonprod.example]
+  location: MESH_EXTERNAL
+  resolution: DNS
+  ports: [{ number: 9200, name: tls, protocol: TLS }]

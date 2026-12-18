@@ -34,7 +34,7 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request) {
 
 	switch kind {
 	case "users.csv":
-		ov := s.annotate(s.svc.Overview(ctx))
+		ov := s.annotate(s.svc.Overview(ctx), who(r))
 		header = []string{"generated_at", "generated_by", "cluster", "cluster_status", "username", "enabled",
 			"roles", "full_name", "email", "reserved", "protected", "clusters_with_access", "roles_same_in_all_clusters"}
 		for _, c := range ov.Clusters {
@@ -53,7 +53,7 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	case "roles.csv":
-		ov := s.annotate(s.svc.Overview(ctx))
+		ov := s.annotate(s.svc.Overview(ctx), who(r))
 		header = []string{"generated_at", "generated_by", "cluster", "cluster_status", "role", "reserved", "protected",
 			"disabled_by_license", "cluster_privileges", "index_privileges", "user_count", "users", "definition_same_in_all_clusters"}
 		for _, c := range ov.Clusters {
@@ -94,7 +94,7 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.audit.Info("audit", "actor", who(r).Name, "remote", r.RemoteAddr, "action", "export",
+	s.audit.Info("audit", "actor", who(r).Name, "remote", s.clientIP(r), "action", "export",
 		"target", kind, "rows", len(rows), "incomplete", incomplete, "ok", true)
 
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")

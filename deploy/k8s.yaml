@@ -27,6 +27,7 @@ spec:
   template:
     metadata: { labels: { app: es-user-manager } }
     spec:
+      automountServiceAccountToken: false   # esum ไม่ใช้ Kubernetes API
       securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
       containers:
         - name: app

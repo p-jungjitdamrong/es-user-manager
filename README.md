@@ -27,6 +27,8 @@
 | Password policy | ความยาว, ตัวพิมพ์ใหญ่/เล็ก, ตัวเลข, อักขระพิเศษ, ห้ามมี username, ห้ามคำเดาง่าย — บังคับที่ server, UI แสดง checklist ขณะพิมพ์ |
 | Export CSV (Access Review) | `users.csv`, `roles.csv`, `apikeys.csv` ทุกแถวมี `generated_at` + `generated_by`; cluster ที่อ่านไม่ได้จะมีแถว `ERROR` (ไม่เงียบ), กัน CSV formula injection, มี BOM ให้ Excel อ่านภาษาไทยได้; viewer (auditor) export ได้ |
 | Protection | `protection.users` (default `elastic` + service account ทุก cluster) แก้ไม่ได้ทุกกรณี; `protection.roles` (default `superuser`) มอบให้ใครใหม่ไม่ได้; ห้ามแก้ roles / disable / ลบบัญชีที่ตัวเอง login อยู่ |
+| กันการยกสิทธิ์ (privilege escalation) | service account ของเครื่องมือมี `manage_security` ซึ่งเทียบเท่า superuser จึงบังคับว่า admin ที่**ไม่ใช่ superuser**: สร้าง/แก้/ลบ/มอบ role ที่ privileged ไม่ได้ (ดูจาก definition จริง: `cluster` อย่าง `all`, `manage_security`, `manage_api_key`…, `run_as`, `.security*`, `allow_restricted_indices`), แก้ role ที่ใช้ login เข้า esum ไม่ได้, มอบ admin role ไม่ได้ และแก้ user ที่ถือ role เหล่านี้ไม่ได้ (reset password, roles, disable, delete) — superuser ทำได้ตามปกติ |
+| Session ถูกตรวจซ้ำ | ก่อนทุกการแก้ไข esum ถาม auth cluster ว่าผู้กดยังอยู่, ยัง enabled และยังมี admin role (native/reserved realm) — ถอด role หรือ disable ใน ES แล้วมีผลทันที ไม่ต้องรอ cookie หมดอายุ |
 | Reserved protection | `elastic`, `kibana_system`, role `superuser` ฯลฯ ทำได้แค่ reset password / ดู |
 | Partial failure | cluster ไหนล่มก็แสดง error แค่ cluster นั้น ที่เหลือทำงานต่อ; ทุก action รายงานผลแยกต่อ cluster |
 | Login ด้วย Elasticsearch user | กรอก user/password ของ ES → ตรวจกับ `auth.cluster` ผ่าน `_security/_authenticate` → ผ่านเฉพาะคนที่มี `admin_roles` (default `superuser`) หรือ `viewer_roles` |
@@ -170,7 +172,15 @@ write endpoint ทุกตัวต้องเป็น `Content-Type: applica
 - **ต้องวางหลัง TLS** (Ingress/Gateway) เสมอ — cookie จะตั้ง `Secure` อัตโนมัติเมื่อเป็น HTTPS / `X-Forwarded-Proto: https`
 - ถ้าไม่ตั้งทั้ง `auth.cluster` และ `auth.users` เว็บจะเปิดโดยไม่ต้อง login (ทดสอบ local เท่านั้น) — จะมี warning ใน log
 - Generated password ส่งกลับใน response ครั้งเดียว ไม่ถูกเขียน log; audit log มีแค่ว่าใครทำอะไรกับใคร
-- `insecure_skip_verify` ใช้เฉพาะ non-prod; prod ให้ใช้ `ca_file`
+- `insecure_skip_verify` ใช้เฉพาะ non-prod; prod ให้ใช้ `ca_file` — มี warning ใน log ตอน start
+- **`admin_roles` ที่ไม่ใช่ superuser** (เช่น `esum_admin`) ทำงานแบบ delegated admin: จัดการ user และ role ทั่วไปได้
+  แต่ยกสิทธิ์ตัวเองหรือคนอื่นเป็น superuser ผ่านเครื่องมือไม่ได้ (ดูหัวข้อกันการยกสิทธิ์ด้านบน)
+- **IP ของผู้ใช้** ใน audit log และ rate limit: ตั้ง `trusted_proxies` เป็น address ของ proxy หน้า esum
+  (Istio sidecar: `127.0.0.0/8`) — X-Forwarded-For จะถูกเชื่อเฉพาะเมื่อมาจาก proxy เหล่านั้น
+- Rate limit การ login: 5 ครั้งต่อ (IP, user) และ 20 ครั้งต่อ IP ใน 5 นาที
+- Error ก่อน login ไม่แสดง hostname / IP ภายใน (รายละเอียดอยู่ใน audit log)
+- ส่ง `Strict-Transport-Security` เมื่อเป็น HTTPS; logout ต้องเป็น JSON (กัน logout ข้ามเว็บ)
+- ตัวอย่าง Istio (HTTPRoute, mTLS, AuthorizationPolicy, ServiceEntry) อยู่ที่ `deploy/istio.yaml`
 
 ## ทดสอบกับ Elasticsearch จริง
 

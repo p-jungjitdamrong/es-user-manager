@@ -38,6 +38,10 @@ func main() {
 	}
 	var clients []*es.Client
 	for _, c := range cfg.Clusters {
+		if c.InsecureSkipVerify {
+			log.Warn("insecure_skip_verify: TLS certificate of this cluster is NOT verified (credentials can be intercepted) — use ca_file instead",
+				"cluster", c.Name)
+		}
 		cl, err := es.New(c)
 		if err != nil {
 			log.Error("init cluster", "err", err)

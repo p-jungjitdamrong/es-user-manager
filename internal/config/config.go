@@ -5,6 +5,7 @@ package config
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
 	"regexp"
 	"time"
@@ -20,6 +21,10 @@ type Config struct {
 	MinPasswordLength int                  `yaml:"min_password_length"`
 	PasswordPolicyCfg PasswordPolicyConfig `yaml:"password_policy"`
 	Protection        Protection           `yaml:"protection"`
+	// TrustedProxies lists the addresses (CIDR or single IP) of reverse proxies
+	// in front of esum. Only a request arriving from one of them may name the
+	// client IP in X-Forwarded-For. Behind an Istio sidecar use 127.0.0.0/8.
+	TrustedProxies []string `yaml:"trusted_proxies"`
 
 	// Resolved at load time.
 	Policy PasswordPolicy `yaml:"-"`
@@ -121,6 +126,9 @@ func Load(path string) (*Config, error) {
 	if c.Protection.Roles == nil {
 		c.Protection.Roles = []string{"superuser"}
 	}
+	if _, err := ParsePrefixes(c.TrustedProxies); err != nil {
+		return nil, fmt.Errorf("trusted_proxies: %w", err)
+	}
 	if len(c.Clusters) == 0 {
 		return nil, fmt.Errorf("no clusters configured")
 	}
@@ -159,4 +167,21 @@ func Load(path string) (*Config, error) {
 		}
 	}
 	return &c, nil
+}
+
+// ParsePrefixes parses CIDRs or single IPs ("10.0.0.0/8", "127.0.0.6").
+func ParsePrefixes(list []string) ([]netip.Prefix, error) {
+	out := make([]netip.Prefix, 0, len(list))
+	for _, v := range list {
+		if p, err := netip.ParsePrefix(v); err == nil {
+			out = append(out, p.Masked())
+			continue
+		}
+		a, err := netip.ParseAddr(v)
+		if err != nil {
+			return nil, fmt.Errorf("%q is not an IP or CIDR", v)
+		}
+		out = append(out, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+	}
+	return out, nil
 }

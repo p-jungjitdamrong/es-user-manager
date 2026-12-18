@@ -10,7 +10,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
-	"slices"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -24,24 +24,28 @@ import (
 var webFS embed.FS
 
 type Server struct {
-	svc   *service.Service
-	cfg   *config.Config
-	audit *slog.Logger
-	mux   *http.ServeMux
-	sess  *sessions
-	limit *limiter
+	svc     *service.Service
+	cfg     *config.Config
+	audit   *slog.Logger
+	mux     *http.ServeMux
+	sess    *sessions
+	limit   *limiter
+	proxies []netip.Prefix
 }
 
 type ctxKey struct{}
 
 type principal struct {
-	Name  string
-	Admin bool
-	Realm string
+	Name      string
+	Admin     bool
+	Super     bool   // holds superuser: may change privileged roles and users
+	Realm     string // "es:<realm name>" or "local"
+	RealmType string // Elasticsearch realm type (native, reserved, ldap, ...)
 }
 
 func New(cfg *config.Config, svc *service.Service, audit *slog.Logger) *Server {
 	s := &Server{svc: svc, cfg: cfg, audit: audit, mux: http.NewServeMux(), limit: &limiter{hits: map[string][]time.Time{}}}
+	s.proxies, _ = config.ParsePrefixes(cfg.TrustedProxies) // validated by config.Load
 	var generated bool
 	s.sess, generated = newSessions(cfg.Auth.SessionSecret, cfg.Auth.SessionTTL)
 	if generated && !s.openMode() {
@@ -77,6 +81,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'")
 	w.Header().Set("Cache-Control", "no-store")
+	if secureReq(r) {
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+	}
 
 	p, ok := s.authenticate(r)
 	// Public: health, static UI assets, login endpoints. Everything else under /api needs a session.
@@ -93,19 +100,43 @@ func who(r *http.Request) principal { p, _ := r.Context().Value(ctxKey{}).(princ
 
 // admin guards write endpoints: admin role + JSON body (blocks simple
 // cross-site form posts, which cannot set application/json without CORS).
+// The operator is re-checked in Elasticsearch first: a stateless session
+// cannot be revoked, so a disabled user or a removed admin role must stop
+// working on the next write, not when the cookie expires.
 func (s *Server) admin(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !who(r).Admin {
 			writeErr(w, http.StatusForbidden, "viewer role cannot modify")
 			return
 		}
-		if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+		if !isJSON(r) {
 			writeErr(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
 			return
 		}
+		p, err := s.recheck(r.Context(), who(r))
+		if err != nil {
+			s.audit.Warn("audit", "actor", who(r).Name, "remote", s.clientIP(r), "action", "session_recheck",
+				"ok", false, "error", err.Error())
+			if errors.Is(err, errRevoked) {
+				clearCookie(w, r)
+				writeErr(w, http.StatusUnauthorized, "session revoked: "+err.Error())
+			} else {
+				writeErr(w, http.StatusServiceUnavailable, "cannot verify your account on the auth cluster, try again")
+			}
+			return
+		}
+		if !p.Admin {
+			writeErr(w, http.StatusForbidden, "your admin role was removed")
+			return
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-		h(w, r)
+		h(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, p)))
 	}
+}
+
+func isJSON(r *http.Request) bool {
+	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return mt == "application/json"
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -127,7 +158,7 @@ func decode(r *http.Request, v any) error {
 func (s *Server) logAction(r *http.Request, action, target string, res []service.Result) {
 	for _, x := range res {
 		s.audit.Info("audit",
-			"actor", who(r).Name, "remote", r.RemoteAddr,
+			"actor", who(r).Name, "remote", s.clientIP(r),
 			"action", action, "target", target,
 			"cluster", x.Cluster, "ok", x.OK, "error", x.Error)
 	}
@@ -144,23 +175,13 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"username": p.Name, "admin": p.Admin, "realm": p.Realm,
 		"auth_cluster": s.cfg.Auth.Cluster, "open": s.openMode(),
 		"min_password_length": s.cfg.Policy.MinLength, "password_policy": s.cfg.Policy,
-		"protected_roles": s.cfg.Protection.Roles, "version": version.Get()})
+		"protected_roles": s.cfg.Protection.Roles, "version": version.Get(), "super": p.Super})
 }
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := ctxTimeout(r)
 	defer cancel()
-	writeJSON(w, 200, s.annotate(s.svc.Overview(ctx)))
-}
-
-func (s *Server) annotate(ov service.Overview) service.Overview {
-	for i := range ov.Users {
-		ov.Users[i].Protected = s.cfg.ProtectedUser(ov.Users[i].Username)
-	}
-	for i := range ov.Roles {
-		ov.Roles[i].Protected = s.cfg.ProtectedRole(ov.Roles[i].Name)
-	}
-	return ov
+	writeJSON(w, 200, s.annotate(s.svc.Overview(ctx), who(r)))
 }
 
 type clustersReq struct {
@@ -221,7 +242,13 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := ctxTimeout(r)
 	defer cancel()
+	actor := who(r)
 	res := s.svc.ForEach(ctx, req.Clusters, func(ctx context.Context, c *es.Client) error {
+		if user != actor.Name {
+			if err := s.guardUserOn(ctx, actor, c, user); err != nil {
+				return err
+			}
+		}
 		return c.ChangePassword(ctx, user, pwFor[c.Name])
 	})
 	s.logAction(r, "reset_password", user, res)
@@ -289,6 +316,7 @@ func (s *Server) putUser(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := ctxTimeout(r)
 	defer cancel()
+	actor := who(r)
 	res := s.svc.ForEach(ctx, req.Clusters, func(ctx context.Context, c *es.Client) error {
 		// PUT is an upsert: never let "create" silently overwrite an existing
 		// user's roles and password.
@@ -296,18 +324,26 @@ func (s *Server) putUser(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		roles, err := c.Roles(ctx)
+		if err != nil {
+			return err
+		}
+		priv := s.privileged(roles)
 		if req.Create && exists {
 			return errors.New("user already exists in this cluster (edit it instead)")
 		}
 		if !req.Create && !exists {
 			return errors.New("user does not exist in this cluster")
 		}
-		// Protected roles (e.g. superuser) cannot be handed out by this tool;
-		// a user who already holds one keeps it.
-		for _, role := range req.Roles {
-			if s.cfg.ProtectedRole(role) && !slices.Contains(cur.Roles, role) {
-				return fmt.Errorf("role %q is protected: grant it directly in Elasticsearch if really needed", role)
+		if exists {
+			if err := guardHolder(actor, cur, priv); err != nil {
+				return err
 			}
+		}
+		// Protected and privileged roles cannot be handed out (a user who
+		// already holds one keeps it).
+		if err := s.guardGrant(actor, req.Roles, cur.Roles, priv); err != nil {
+			return err
 		}
 		md := req.Metadata[c.Name]
 		if md != nil {
@@ -344,7 +380,11 @@ func (s *Server) setEnabled(enabled bool) http.HandlerFunc {
 		}
 		ctx, cancel := ctxTimeout(r)
 		defer cancel()
+		actor := who(r)
 		res := s.svc.ForEach(ctx, req.Clusters, func(ctx context.Context, c *es.Client) error {
+			if err := s.guardUserOn(ctx, actor, c, user); err != nil {
+				return err
+			}
 			return c.SetEnabled(ctx, user, enabled)
 		})
 		action := "disable_user"
@@ -373,7 +413,11 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := ctxTimeout(r)
 	defer cancel()
+	actor := who(r)
 	res := s.svc.ForEach(ctx, req.Clusters, func(ctx context.Context, c *es.Client) error {
+		if err := s.guardUserOn(ctx, actor, c, user); err != nil {
+			return err
+		}
 		return c.DeleteUser(ctx, user)
 	})
 	s.logAction(r, "delete_user", user, res)
@@ -400,13 +444,22 @@ func (s *Server) putRole(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "definition required")
 		return
 	}
-	if s.cfg.ProtectedRole(name) {
-		writeErr(w, 403, "role "+name+" is protected")
+	def, err := json.Marshal(req.Definition)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	actor := who(r)
+	if err := s.guardRoleChange(actor, name, def); err != nil {
+		writeErr(w, 403, err.Error())
 		return
 	}
 	ctx, cancel := ctxTimeout(r)
 	defer cancel()
 	res := s.svc.ForEach(ctx, req.Clusters, func(ctx context.Context, c *es.Client) error {
+		if err := s.guardExistingRole(ctx, actor, c, name); err != nil {
+			return err
+		}
 		return c.PutRole(ctx, name, req.Definition)
 	})
 	s.logAction(r, "put_role", name, res)
@@ -424,13 +477,17 @@ func (s *Server) deleteRole(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if s.cfg.ProtectedRole(name) {
-		writeErr(w, 403, "role "+name+" is protected")
+	actor := who(r)
+	if err := s.guardRoleChange(actor, name, nil); err != nil {
+		writeErr(w, 403, err.Error())
 		return
 	}
 	ctx, cancel := ctxTimeout(r)
 	defer cancel()
 	res := s.svc.ForEach(ctx, req.Clusters, func(ctx context.Context, c *es.Client) error {
+		if err := s.guardExistingRole(ctx, actor, c, name); err != nil {
+			return err
+		}
 		return c.DeleteRole(ctx, name)
 	})
 	s.logAction(r, "delete_role", name, res)
@@ -447,6 +504,22 @@ func (s *Server) guardUser(r *http.Request, user string, allowSelf bool) error {
 		return errors.New("you cannot change roles, disable or delete your own account")
 	}
 	return nil
+}
+
+// guardUserOn applies the privileged-holder rule on one cluster.
+func (s *Server) guardUserOn(ctx context.Context, actor principal, c *es.Client, user string) error {
+	if actor.Super {
+		return nil
+	}
+	cur, exists, err := c.GetUser(ctx, user)
+	if err != nil || !exists {
+		return err // a missing user is reported by the action itself
+	}
+	roles, err := c.Roles(ctx)
+	if err != nil {
+		return err
+	}
+	return guardHolder(actor, cur, s.privileged(roles))
 }
 
 // generatePassword returns a random password that satisfies the policy.

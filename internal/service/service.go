@@ -79,7 +79,11 @@ type RoleView struct {
 	Clusters map[string]RoleInCluster `json:"clusters"`
 	// DefinitionDiffer is true when the role exists in >1 cluster with different definitions.
 	DefinitionDiffer bool `json:"definition_differ"`
-	Protected        bool `json:"protected,omitempty"`
+	// Set by the server for the current operator: Protected = cannot edit or
+	// delete; GrantBlocked = cannot grant to a user who does not hold it yet.
+	Protected       bool   `json:"protected,omitempty"`
+	ProtectedReason string `json:"protected_reason,omitempty"`
+	GrantBlocked    bool   `json:"grant_blocked,omitempty"`
 }
 
 type Overview struct {

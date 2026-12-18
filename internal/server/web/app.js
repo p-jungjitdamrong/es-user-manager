@@ -601,8 +601,8 @@ function openCreateUser() {
           const disabledIn = st.clusters.filter((c) => r.clusters[c] && r.clusters[c].disabled);
           const src = r.clusters[st.clusters.find((c) => r.clusters[c])];
           const idx = (src.indices || []).flatMap((i) => i.names);
-          const prot = (state.me.protected_roles || []).includes(r.name);
-          return h('label', { class: 'opt' + (prot ? ' off' : ''), title: prot ? 'protected role — มอบให้ได้ที่ Elasticsearch โดยตรงเท่านั้น' : '' },
+          const prot = !!r.grant_blocked;
+          return h('label', { class: 'opt' + (prot ? ' off' : ''), title: prot ? `มอบ role นี้ไม่ได้ (${r.protected_reason || 'protected'}) — ให้ superuser มอบ หรือมอบที่ Elasticsearch โดยตรง` : '' },
             h('input', { type: 'checkbox', disabled: prot, checked: st.roles.has(r.name), onchange: (e) => { e.target.checked ? st.roles.add(r.name) : st.roles.delete(r.name); upd(); } }),
             h('span', { class: 'grow' }, h('b', {}, r.name), r.reserved ? badge('built-in', 'muted') : null,
               h('div', { class: 'muted' }, idx.length ? idx.slice(0, 4).join(', ') + (idx.length > 4 ? ` +${idx.length - 4}` : '') : (src.cluster || []).join(', '))),
@@ -674,7 +674,8 @@ function openRole(name) {
   const admin = state.me.admin && !r.reserved && !r.protected;
   const present = Object.keys(r.clusters);
   const body = [];
-  if (r.protected) body.push(h('div', { class: 'note' }, '🔒 role นี้ถูก protect — แก้/ลบ role และมอบ role นี้ให้ user ใหม่จากเครื่องมือนี้ไม่ได้'));
+  if (r.protected) body.push(h('div', { class: 'note' }, `🔒 role นี้ถูก protect (${r.protected_reason || 'protected'}) — แก้/ลบ role นี้จากเครื่องมือนี้ไม่ได้` +
+    (r.grant_blocked ? ' และมอบให้ user ที่ยังไม่มีไม่ได้' : '') + (state.me.super ? '' : ' · superuser ทำได้')));
   if (present.length > 1) body.push(roleDiffBox(r));
 
   for (const c of present) {
@@ -838,7 +839,7 @@ async function start() {
   try { state.me = await api('GET', 'api/me'); } catch (_) { return; }
   $('#login').hidden = true;
   $('#app').hidden = false;
-  $('#me').textContent = `${state.me.username} (${state.me.admin ? 'admin' : 'viewer'}${state.me.realm ? ' · ' + state.me.realm : ''})`;
+  $('#me').textContent = `${state.me.username} (${state.me.super ? 'superuser' : state.me.admin ? 'admin' : 'viewer'}${state.me.realm ? ' · ' + state.me.realm : ''})`;
   $('#logout').hidden = state.me.open;
   $('#ver').textContent = state.me.version || '';
   document.body.classList.toggle('is-admin', state.me.admin);

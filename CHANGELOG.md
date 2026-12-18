@@ -5,9 +5,24 @@
 
 ## [0.1.1] - 2026-12-18
 
-Security release: แนะนำให้ทุกคนที่ใช้ v0.1.0 อัปเกรด ไม่มีการเปลี่ยน config และ API ฝั่ง server ยังเหมือนเดิม
+Security release: แนะนำให้ทุกคนที่ใช้ v0.1.0 อัปเกรด config เดิมใช้ได้ทันที (`trusted_proxies` เป็น option)
+**สิ่งที่เปลี่ยนพฤติกรรม:** admin ที่ไม่ใช่ superuser จะทำบางอย่างที่เคยทำได้ไม่ได้แล้ว (ดูข้อแรกด้านล่าง)
 
 ### Security
+- **แก้ช่องโหว่ยกสิทธิ์ (privilege escalation):** ใน v0.1.0 admin ที่ไม่ใช่ superuser (เช่น `esum_admin`) ใช้
+  service account ของเครื่องมือ (`manage_security`) สร้าง role `cluster: all` / `run_as`, มอบให้ user ใหม่,
+  แก้ admin role ของตัวเอง หรือ reset password ของ user ที่เป็น superuser ได้ — ยืนยันแล้วบน ES 9.6.0
+  ตอนนี้ admin ที่ไม่ใช่ superuser สร้าง/แก้/ลบ/มอบ role ที่ privileged ไม่ได้ (ตรวจจาก definition จริง),
+  แก้ role ที่ใช้ login เข้า esum ไม่ได้, มอบ admin role ไม่ได้ และแก้ user ที่ถือ role เหล่านี้ไม่ได้
+  ปรับรายการได้ที่ `protection.dangerous_cluster_privileges`
+- Session ถูกตรวจซ้ำกับ auth cluster ก่อนทุกการแก้ไข: user ที่ถูก disable / ลบ / ถอด admin role ใช้ต่อไม่ได้ทันที
+  (session จาก v0.1.0 ต้อง login ใหม่หนึ่งครั้ง)
+- `trusted_proxies`: ใช้ IP จริงของผู้ใช้จาก X-Forwarded-For เฉพาะเมื่อมาจาก proxy ที่เชื่อถือ
+  ทั้งใน audit log และ rate limit — เดิมหลัง ingress/Istio ทุกคนเป็น IP เดียวกัน คนเดียวล็อก user ของทุกคนได้
+- Rate limit การ login เพิ่มเพดานต่อ IP (กัน password spraying) และจำกัดขนาดหน่วยความจำ
+- Error ตอน login เมื่อ auth cluster ล่ม ไม่แสดง hostname / IP ภายในให้คนที่ยังไม่ login เห็น
+- Logout ต้องเป็น JSON, ส่ง HSTS เมื่อเป็น HTTPS, warning เมื่อใช้ `insecure_skip_verify`
+- `deploy/k8s.yaml`: `automountServiceAccountToken: false`; เพิ่ม `deploy/istio.yaml`
 - Build ด้วย Go 1.27.5 (เดิม 1.24.7 ซึ่งหมด support แล้ว) ปิดช่องโหว่ของ Go standard library ทั้งหมดที่ govulncheck พบ
   รวมถึง CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053
 - เพิ่ม `make vuln` สำหรับรัน govulncheck
