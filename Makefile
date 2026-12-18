@@ -6,7 +6,7 @@ run:    ; go run ./cmd/esum -config config.yaml
 test:   ; go vet ./... && go test ./...
 build:  ; CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o bin/esum ./cmd/esum
 vuln:   ; go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-docker: ; docker build --build-arg VERSION=$(VERSION) -t es-user-manager:$(VERSION) .
+docker: ; docker build --pull --build-arg VERSION=$(VERSION) -t es-user-manager:$(VERSION) .
 
 # Real Elasticsearch: ES 8.15 (HTTPS) and 7.17 (HTTP, security on). Needs Docker.
 IT_PW ?= It-Elastic-Pw-2026

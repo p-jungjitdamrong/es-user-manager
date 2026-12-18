@@ -1,4 +1,7 @@
-FROM golang:1.27.5-alpine AS build
+# 1.27-alpine floats to the newest Go 1.27.x patch (security fixes).
+# go.mod's "go 1.27.5" is the floor: an older image downloads that toolchain instead.
+# Build with --pull (make docker does) or Docker keeps using a cached older image.
+FROM golang:1.27-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

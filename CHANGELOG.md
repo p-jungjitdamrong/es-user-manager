@@ -11,6 +11,9 @@ Security release: แนะนำให้ทุกคนที่ใช้ v0.1
 - Build ด้วย Go 1.27.5 (เดิม 1.24.7 ซึ่งหมด support แล้ว) ปิดช่องโหว่ของ Go standard library ทั้งหมดที่ govulncheck พบ
   รวมถึง CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053
 - เพิ่ม `make vuln` สำหรับรัน govulncheck
+- Dockerfile ใช้ `golang:1.27-alpine` ให้ได้ patch ล่าสุดของ Go 1.27 ทุกครั้งที่ build และ `make docker` ใช้ `--pull`
+  ส่วน `go.mod` กำหนดขั้นต่ำไว้ที่ 1.27.5
+- `esum -version` และ log ตอน start แสดงเวอร์ชัน Go ที่ใช้ build
 
 ## [0.1.0] - 2026-12-18
 

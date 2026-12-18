@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -24,7 +25,7 @@ func main() {
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	if *showVersion {
-		fmt.Println("esum", version.Get())
+		fmt.Println("esum", version.Get(), runtime.Version())
 		return
 	}
 
@@ -60,7 +61,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() {
-		log.Info("listening", "version", version.Get(), "addr", cfg.Listen, "clusters", len(clients))
+		log.Info("listening", "version", version.Get(), "go", runtime.Version(), "addr", cfg.Listen, "clusters", len(clients))
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("server", "err", err)
 			os.Exit(1)

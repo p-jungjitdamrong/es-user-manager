@@ -158,7 +158,7 @@ docker cp es-dev:/usr/share/elasticsearch/config/certs/http_ca.crt .   # ใช�
 make test    # go vet + unit tests (ใช้ fake ES ผ่าน httptest ไม่ต้องมี cluster จริง)
 make vuln                # govulncheck: ตรวจ CVE ของ Go stdlib และ dependency
 make build               # bin/esum, เวอร์ชันมาจาก git tag (git describe)
-./bin/esum -version      # esum v0.1.1
+./bin/esum -version      # esum v0.1.1 go1.27.5  (บอกด้วยว่า build ด้วย Go เวอร์ชันไหน)
 ```
 
 เวอร์ชันที่รันอยู่แสดงใน log ตอน start (`"version"`), ที่ `GET /api/me` และมุมบนซ้ายของหน้าเว็บ
