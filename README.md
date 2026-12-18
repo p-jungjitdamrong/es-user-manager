@@ -87,8 +87,8 @@ secret ทุกตัวเขียนเป็น `${ENV}` ใน YAML แล
 ### 3. Deploy บน Kubernetes
 
 ```bash
-git checkout v0.1.0
-docker build --build-arg VERSION=v0.1.0 -t <registry>/es-user-manager:v0.1.0 .
+git checkout v0.1.1
+docker build --build-arg VERSION=v0.1.1 -t <registry>/es-user-manager:v0.1.1 .
 kubectl apply -f deploy/k8s.yaml   # แก้ Secret/ConfigMap/image ก่อน
 ```
 
@@ -158,7 +158,7 @@ docker cp es-dev:/usr/share/elasticsearch/config/certs/http_ca.crt .   # ใช�
 make test    # go vet + unit tests (ใช้ fake ES ผ่าน httptest ไม่ต้องมี cluster จริง)
 make vuln                # govulncheck: ตรวจ CVE ของ Go stdlib และ dependency
 make build               # bin/esum, เวอร์ชันมาจาก git tag (git describe)
-./bin/esum -version      # esum v0.1.0
+./bin/esum -version      # esum v0.1.1
 ```
 
 เวอร์ชันที่รันอยู่แสดงใน log ตอน start (`"version"`), ที่ `GET /api/me` และมุมบนซ้ายของหน้าเว็บ

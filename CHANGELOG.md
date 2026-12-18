@@ -3,6 +3,15 @@
 รูปแบบอิง [Keep a Changelog](https://keepachangelog.com/) และใช้ [Semantic Versioning](https://semver.org/)
 ระหว่าง `0.x` รูปแบบ `config.yaml` และ API อาจเปลี่ยนได้ใน minor version (จะระบุไว้ในหัวข้อ **Breaking**)
 
+## [0.1.1] - 2026-12-18
+
+Security release: แนะนำให้ทุกคนที่ใช้ v0.1.0 อัปเกรด ไม่มีการเปลี่ยน config หรือ API
+
+### Security
+- Build ด้วย Go 1.27.5 (เดิม 1.24.7 ซึ่งหมด support แล้ว) ปิดช่องโหว่ของ Go standard library ทั้งหมดที่ govulncheck พบ
+  รวมถึง CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053
+- เพิ่ม `make vuln` สำหรับรัน govulncheck
+
 ## [0.1.0] - 2026-12-18
 
 Release แรก: ใช้จัดการ native user และ role ของหลาย Elasticsearch cluster จากหน้าเว็บเดียว
@@ -29,11 +38,6 @@ Release แรก: ใช้จัดการ native user และ role ขอ
 - **Deploy:** Dockerfile (distroless nonroot), ตัวอย่าง Kubernetes manifest และ role สำหรับ service account
 - **Version:** `esum -version`, เวอร์ชันใน log ตอน start, `GET /api/me` และหน้าเว็บ
 
-### Security
-- Build ด้วย Go 1.27.5 (เดิม 1.24.7 ซึ่งหมด support แล้ว) ปิดช่องโหว่ของ Go standard library ทั้งหมดที่ govulncheck พบ
-  รวมถึง CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053
-- เพิ่ม `make vuln` สำหรับรัน govulncheck
-
 ### Tested
 - Unit test ด้วย fake Elasticsearch (`make test`)
 - Integration test กับ Elasticsearch จริง 8.15.3 (HTTPS) และ 7.17.24 (`make integration`)
@@ -42,4 +46,5 @@ Release แรก: ใช้จัดการ native user และ role ขอ
 - ES 7.x ที่ไม่เปิด TLS บน HTTP จะปิด API key ไว้ แท็บ API keys จะแสดง error ของ cluster นั้นพร้อมวิธีแก้
 - จัดการเฉพาะ native realm (ไม่รวม LDAP / AD / SAML)
 
+[0.1.1]: https://github.com/p-jungjitdamrong/es-user-manager/releases/tag/v0.1.1
 [0.1.0]: https://github.com/p-jungjitdamrong/es-user-manager/releases/tag/v0.1.0
