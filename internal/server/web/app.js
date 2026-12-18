@@ -397,9 +397,8 @@ function openUser(name) {
       return h('tr', {},
         h('td', { class: 'cname' }, h('b', { class: 'nw' }, c),
           x.full_name ? h('div', { class: 'muted' }, x.full_name) : null, x.email ? h('div', { class: 'muted mono' }, x.email) : null),
-        h('td', { 'data-label': 'Status' }, h('div', { class: 'v status' }, x.enabled ? badge('enabled', 'ok') : badge('disabled', 'bad'),
-          canEdit ? h('button', { type: 'button', class: 'sm', onclick: () => act(out, () =>
-            api('POST', `api/users/${enc(name)}/${x.enabled ? 'disable' : 'enable'}`, { clusters: [c] })) }, x.enabled ? 'Disable' : 'Enable') : null)),
+        h('td', { 'data-label': 'Status' }, h('div', { class: 'v status' }, canEdit ? enableSwitch(name, c, x, out)
+          : x.enabled ? badge('enabled', 'ok') : badge('disabled', 'bad'))),
         h('td', { 'data-label': 'Roles' }, h('div', { class: 'v' }, canEdit ? [inp, dl] : x.roles.map(chip))),
         canChange ? h('td', { class: 'act' }, canEdit ? h('button', { type: 'button', class: 'sm', onclick: () => act(out, () =>
           api('PUT', `api/users/${enc(name)}`, { clusters: [c], roles: parseRoles(inp.value), full_name: x.full_name || '', email: x.email || '', enabled: x.enabled,
@@ -468,6 +467,24 @@ function openUser(name) {
       } }, 'Delete'), out3));
   }
   openDialog(`User: ${name}` + (u.reserved ? ' (reserved)' : ''), ...body);
+}
+
+// enableSwitch shows and changes whether the account may log in on one
+// cluster. Turning it off asks first; on failure it snaps back.
+function enableSwitch(name, c, x, out) {
+  const label = h('span', { class: 'sw-label' });
+  const sw = h('button', { type: 'button', role: 'switch', class: 'switch', 'aria-label': `เปิดใช้งาน ${name} บน ${c}` }, h('span', { class: 'knob' }));
+  const show = (on) => { sw.setAttribute('aria-checked', on); label.textContent = on ? 'enabled' : 'disabled'; label.className = 'sw-label ' + (on ? 'ok' : 'bad'); };
+  show(x.enabled);
+  sw.addEventListener('click', async () => {
+    const to = !x.enabled;
+    if (!to && !confirm(`Disable ${name} บน ${c}? user จะ login และใช้ API ไม่ได้ทันที (enable กลับได้)`)) return;
+    sw.disabled = true; show(to); label.textContent = 'กำลังทำงาน...';
+    const data = await act(out, () => api('POST', `api/users/${enc(name)}/${to ? 'enable' : 'disable'}`, { clusters: [c] }));
+    if (data && data.results.every((r) => r.ok)) x.enabled = to;
+    show(x.enabled); sw.disabled = false;
+  });
+  return [sw, label];
 }
 
 // syncRolesBox makes every other cluster use the role set of a chosen source
